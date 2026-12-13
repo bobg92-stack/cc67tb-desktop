@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   Copy,
   Cpu,
   Globe,
+  Loader2,
+  Lock,
   Pin,
+  Play,
   Plus,
   Send,
+  Shield,
   ShieldAlert,
+  Sparkles,
   Trash2,
   Wrench,
 } from 'lucide-react';
@@ -25,8 +31,22 @@ import {
   diagnoseAndAutoCorrect,
 } from '../utils/benchEngine';
 import type { DebugSkill } from '../utils/hardwareIdeEngine';
+import {
+  RuntimePluginSpec,
+  SelfHealStep,
+  StockEvolutionProposal,
+  buildSelfHealRunbook,
+  parseStockEvolutionResponse,
+} from '../utils/advancedBenchEngine';
+import {
+  PermissionAuditEntry,
+  PermissionRule,
+  evaluatePermission,
+  summarizePermissionPolicy,
+} from '../utils/permissionsEngine';
 
 type ModelProviderMode = 'web-gemini' | 'local-ollama' | 'local-openai';
+type EngineerSubTab = 'chat_heal' | 'stock_evolution';
 
 interface ChatMessage {
   id: string;
@@ -46,6 +66,15 @@ interface AiEngineerViewProps {
   onDeleteMemory: (id: string) => void;
   prefilledPrompt: string | null;
   onConsumePrefilledPrompt: () => void;
+  permissionRules: PermissionRule[];
+  sessionApprovedIds: string[];
+  onApproveSession: (ruleId: string) => void;
+  onLogAudit: (entry: Omit<PermissionAuditEntry, 'id' | 'timestamp'>) => void;
+  localBridgeUrl: string;
+  onAddDebugSkill: (skill: DebugSkill) => void;
+  onAddRuntimePlugin: (plugin: RuntimePluginSpec) => void;
+  onAddChangelog: (entry: Omit<ChangelogEntry, 'id' | 'date'>) => void;
+  onOpenPermissions: () => void;
 }
 
 const QUICK_PROMPTS = [
@@ -74,7 +103,17 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
   onDeleteMemory,
   prefilledPrompt,
   onConsumePrefilledPrompt,
+  permissionRules,
+  sessionApprovedIds,
+  onApproveSession,
+  onLogAudit,
+  localBridgeUrl,
+  onAddDebugSkill,
+  onAddRuntimePlugin,
+  onAddChangelog,
+  onOpenPermissions,
 }) => {
+  const [subTab, setSubTab] = useState<EngineerSubTab>('chat_heal');
   const [providerMode, setProviderMode] = useState<ModelProviderMode>('web-gemini');
   const [webModel, setWebModel] = useState<'gemini-4-hydrogen' | 'gemini-3.5-flash-lite'>('gemini-4-hydrogen');
   const [webServerReady, setWebServerReady] = useState<boolean | null>(null);
@@ -88,9 +127,29 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
     message: 'Not tested yet. Run Ollama with OLLAMA_ORIGINS="*" on Kali.',
   });
 
-  // Auto-Corrector state
+  // Auto-Corrector + Closed-Loop Self-Heal Runbook state
   const [faultInput, setFaultInput] = useState('');
   const [diagnosis, setDiagnosis] = useState<AutoDiagnosisResult | null>(null);
+  const [runbookTitle, setRunbookTitle] = useState<string | null>(null);
+  const [runbookSteps, setRunbookSteps] = useState<SelfHealStep[]>([]);
+  const [runningStepId, setRunningStepId] = useState<string | null>(null);
+  const [pendingStepGate, setPendingStepGate] = useState<{
+    step: SelfHealStep;
+    isSessionAsk: boolean;
+    reason: string;
+  } | null>(null);
+
+  // Stock Feature Evolution Engine state
+  const [evoBoard, setEvoBoard] = useState<HardwareBoardScope>('LPC1788 NuttX');
+  const [evoFinding, setEvoFinding] = useState('');
+  const [evolving, setEvolving] = useState(false);
+  const [evoError, setEvoError] = useState<string | null>(null);
+  const [evoProposal, setEvoProposal] = useState<StockEvolutionProposal | null>(null);
+  const [evoAppliedMsg, setEvoAppliedMsg] = useState<string | null>(null);
+  const [pendingEvoConfirm, setPendingEvoConfirm] = useState<{
+    isSessionAsk: boolean;
+    reason: string;
+  } | null>(null);
 
   // Chat state
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -100,7 +159,7 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
       modelLabel: 'Hardware Memory Loaded',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       content:
-        'Ready as your LPC1788 + CY8CKIT-050B PSoC 5LP + RingNet C50 + CaptionCall 67TB + Kali HP 15-cx0058wm hardware & software engineer. I have your live Confirmed vs. Assumed verification state, all pinouts/safety rules, and persistent memory facts loaded. Ask a question, paste a fault log into Auto-Diagnose above, or switch between Web Gemini and Local Ollama (GTX 1050 4 GB).',
+        'Ready as your LPC1788 + CY8CKIT-050B PSoC 5LP + RingNet C50 + CaptionCall 67TB + Kali HP 15-cx0058wm hardware & software engineer. I have your live Confirmed vs. Assumed verification state, active Permission Decision Pattern, all pinouts/safety rules, and persistent memory facts loaded. Ask a question, launch a Closed-Loop Self-Heal Runbook, or open the Stock Feature Evolution tab to upgrade app & hardware tooling from new findings.',
     },
   ]);
   const [chatInput, setChatInput] = useState('');
@@ -117,6 +176,7 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const featureSummary = useMemo(() => computeFeatureSummary(features), [features]);
+  const permSummary = useMemo(() => summarizePermissionPolicy(permissionRules), [permissionRules]);
 
   const systemPrompt = useMemo(
     () =>
@@ -125,9 +185,10 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
         memoryFacts,
         changelog,
         compact4kCtx && providerMode !== 'web-gemini',
-        debugSkills
+        debugSkills,
+        permSummary.promptDigest
       ),
-    [features, memoryFacts, changelog, compact4kCtx, providerMode, debugSkills]
+    [features, memoryFacts, changelog, compact4kCtx, providerMode, debugSkills, permSummary.promptDigest]
   );
 
   useEffect(() => {
@@ -167,6 +228,227 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
   const handleRunDiagnosis = (e: React.FormEvent) => {
     e.preventDefault();
     setDiagnosis(diagnoseAndAutoCorrect(faultInput));
+    const rb = buildSelfHealRunbook(faultInput);
+    setRunbookTitle(rb.title);
+    setRunbookSteps(rb.steps);
+    setPendingStepGate(null);
+  };
+
+  const handleLoadRunbook = (symptomText: string) => {
+    const rb = buildSelfHealRunbook(symptomText);
+    setRunbookTitle(rb.title);
+    setRunbookSteps(rb.steps);
+    setPendingStepGate(null);
+  };
+
+  const handleExecuteSelfHealStep = async (step: SelfHealStep, bypassPrompt = false) => {
+    const ev = evaluatePermission(permissionRules, step.permissionRuleId, sessionApprovedIds);
+    if (ev.hardBlocked) {
+      onLogAudit({
+        ruleId: ev.ruleId,
+        ruleTitle: ev.ruleTitle,
+        actor: 'Auto-Heal',
+        outcome: 'blocked',
+        note: `Blocked runbook step "${step.title}"`,
+      });
+      setRunbookSteps((prev) =>
+        prev.map((s) =>
+          s.id === step.id ? { ...s, status: 'blocked', output: `BLOCKED: ${ev.reason}` } : s
+        )
+      );
+      return;
+    }
+
+    if (ev.requiresPrompt && !bypassPrompt) {
+      onLogAudit({
+        ruleId: ev.ruleId,
+        ruleTitle: ev.ruleTitle,
+        actor: 'Auto-Heal',
+        outcome: 'prompted',
+        note: `Awaiting confirmation for runbook step "${step.title}"`,
+      });
+      setPendingStepGate({
+        step,
+        isSessionAsk: ev.policy === 'ask_session',
+        reason: ev.reason,
+      });
+      return;
+    }
+
+    setPendingStepGate(null);
+    setRunningStepId(step.id);
+    onLogAudit({
+      ruleId: ev.ruleId,
+      ruleTitle: ev.ruleTitle,
+      actor: 'Auto-Heal',
+      outcome: ev.allowedImmediately ? 'allowed' : 'session_approved',
+      note: `Executed runbook step "${step.title}"`,
+    });
+
+    try {
+      const res = await fetch(`${localBridgeUrl}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: step.bridgeAction || 'ping_bench' }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        stdout?: string;
+        stderr?: string;
+        error?: string;
+      };
+      setRunbookSteps((prev) =>
+        prev.map((s) =>
+          s.id === step.id
+            ? {
+                ...s,
+                status: data.ok ? 'passed' : 'failed',
+                output: (data.stdout || data.stderr || data.error || '(empty output)').trim(),
+              }
+            : s
+        )
+      );
+    } catch {
+      setRunbookSteps((prev) =>
+        prev.map((s) =>
+          s.id === step.id
+            ? {
+                ...s,
+                status: 'failed',
+                output: `Kali Bridge (${localBridgeUrl}) standby. Copy command: ${step.command}`,
+              }
+            : s
+        )
+      );
+    } finally {
+      setRunningStepId(null);
+    }
+  };
+
+  const handleGenerateEvolution = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const info = evoFinding.trim();
+    if (info.length < 6) {
+      setEvoError('Describe the new hardware discovery, measured value, or stock feature enhancement.');
+      return;
+    }
+    setEvolving(true);
+    setEvoError(null);
+    setEvoAppliedMsg(null);
+    setPendingEvoConfirm(null);
+
+    try {
+      if (providerMode === 'web-gemini') {
+        const res = await fetch('/api/ai/evolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            board: evoBoard,
+            newInfo: info,
+            systemContext: systemPrompt,
+          }),
+        });
+        const data = (await res.json()) as { proposal?: StockEvolutionProposal; error?: string };
+        if (!res.ok || !data.proposal) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        setEvoProposal(data.proposal);
+      } else {
+        const base = localEndpoint.trim().replace(/\/+$/, '');
+        const res = await fetch(`${base}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: localModelTag.trim(),
+            stream: false,
+            options: { num_ctx: 4096 },
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'Return ONLY JSON with keys: title, board, summary, memoryFact {scope,title,detail}, newOrUpdatedSkill {title,category,symptoms,summary,steps,commands,safetyGate}, hardwarePatchNote.',
+              },
+              { role: 'user', content: `Board: ${evoBoard}\nNew info / upgrade request:\n${info}` },
+            ],
+          }),
+        });
+        if (!res.ok) throw new Error(`Local Ollama HTTP ${res.status}`);
+        const data = (await res.json()) as { message?: { content?: string } };
+        setEvoProposal(parseStockEvolutionResponse(data.message?.content || '', evoBoard, info));
+      }
+    } catch (err: unknown) {
+      setEvoError(err instanceof Error ? err.message : 'Stock evolution synthesis failed.');
+    } finally {
+      setEvolving(false);
+    }
+  };
+
+  const handleApplyEvolution = (bypassPrompt = false) => {
+    if (!evoProposal) return;
+    const ev = evaluatePermission(permissionRules, 'perm-app-evolve-stock', sessionApprovedIds);
+    if (ev.hardBlocked) {
+      onLogAudit({
+        ruleId: ev.ruleId,
+        ruleTitle: ev.ruleTitle,
+        actor: 'AI Engineer',
+        outcome: 'blocked',
+        note: `Blocked applying stock enhancement "${evoProposal.title}"`,
+      });
+      setEvoError(`Blocked by active permissions: ${ev.reason}`);
+      return;
+    }
+    if (ev.requiresPrompt && !bypassPrompt) {
+      onLogAudit({
+        ruleId: ev.ruleId,
+        ruleTitle: ev.ruleTitle,
+        actor: 'AI Engineer',
+        outcome: 'prompted',
+        note: `Awaiting confirmation to apply stock enhancement "${evoProposal.title}"`,
+      });
+      setPendingEvoConfirm({
+        isSessionAsk: ev.policy === 'ask_session',
+        reason: ev.reason,
+      });
+      return;
+    }
+
+    setPendingEvoConfirm(null);
+    onAddMemoryFact(evoProposal.memoryFact);
+    if (evoProposal.newOrUpdatedSkill) {
+      onAddDebugSkill({
+        id: `skill-evo-${Date.now()}`,
+        title: evoProposal.newOrUpdatedSkill.title,
+        board: evoProposal.board,
+        category: evoProposal.newOrUpdatedSkill.category || 'Firmware / ELF',
+        sourceType: 'web-retrieved',
+        symptoms: evoProposal.newOrUpdatedSkill.symptoms || [evoProposal.title],
+        summary: evoProposal.newOrUpdatedSkill.summary,
+        steps: evoProposal.newOrUpdatedSkill.steps || [evoProposal.hardwarePatchNote],
+        commands: evoProposal.newOrUpdatedSkill.commands || ['lpc5lp-bench status'],
+        safetyGate: evoProposal.newOrUpdatedSkill.safetyGate || 'Verify 3.3 V ceiling before applying.',
+        createdAt: new Date().toISOString().slice(0, 10),
+      });
+    }
+    if (evoProposal.newPlugin) {
+      onAddRuntimePlugin(evoProposal.newPlugin);
+    }
+    onAddChangelog({
+      subsystem: 'Auto-Fix',
+      status: 'Verified',
+      title: `Stock Evolution: ${evoProposal.title}`,
+      summary: `${evoProposal.summary} | Hardware note: ${evoProposal.hardwarePatchNote}`,
+      artifacts: `${evoProposal.board} · Memory + Skill${evoProposal.newPlugin ? ' + Plugin' : ''}`,
+    });
+    onLogAudit({
+      ruleId: ev.ruleId,
+      ruleTitle: ev.ruleTitle,
+      actor: 'AI Engineer',
+      outcome: ev.allowedImmediately ? 'allowed' : 'session_approved',
+      note: `Applied stock enhancement "${evoProposal.title}" to Memory, Skills & Changelog`,
+    });
+    setEvoAppliedMsg(
+      `Applied "${evoProposal.title}" to Persistent Hardware Memory, Debug Skills${evoProposal.newPlugin ? ', Runtime Plugins' : ''}, and Change Log.`
+    );
   };
 
   const handleTestLocalModel = async () => {
@@ -349,43 +631,81 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
       <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between border-b border-slate-800 pb-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-100">
-            AI Hardware &amp; Software Engineer · Auto-Corrector · Persistent Memory
+            AI Hardware &amp; Software Engineer · Self-Heal · Stock Evolution
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Full build memory injected automatically ({featureSummary.confirmed}/{featureSummary.total} confirmed ·{' '}
-            {memoryFacts.length} memory facts · {debugSkills.length} debug skills). Link Web Gemini or your local GTX 1050 4 GB model on Kali.
+            Live build memory loaded ({featureSummary.confirmed}/{featureSummary.total} confirmed ·{' '}
+            {memoryFacts.length} facts · {debugSkills.length} skills · {permSummary.autoAllow} Auto / {permSummary.requireConfirm} Confirm / {permSummary.hardDeny} Deny).
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center border border-slate-800 bg-[#0D111A] p-1">
-          {([
-            ['web-gemini', 'Web Model (Gemini)'],
-            ['local-ollama', 'Local Ollama (Kali GTX 1050)'],
-            ['local-openai', 'Local llama.cpp / OpenAI'],
-          ] as [ModelProviderMode, string][]).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => {
-                setProviderMode(mode);
-                if (mode === 'local-ollama' && localEndpoint.includes('8080')) {
-                  setLocalEndpoint('http://127.0.0.1:11434');
-                }
-                if (mode === 'local-openai' && localEndpoint.includes('11434')) {
-                  setLocalEndpoint('http://127.0.0.1:8080/v1');
-                }
-              }}
-              className={`px-3 py-1.5 text-xs font-mono whitespace-nowrap shrink-0 transition-colors ${
-                providerMode === mode
-                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenPermissions}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 whitespace-nowrap shrink-0"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            Permissions Policy
+          </button>
+          <div className="flex flex-wrap items-center border border-slate-800 bg-[#0D111A] p-1">
+            {([
+              ['web-gemini', 'Web Model (Gemini)'],
+              ['local-ollama', 'Local Ollama (GTX 1050)'],
+              ['local-openai', 'Local llama.cpp'],
+            ] as [ModelProviderMode, string][]).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => {
+                  setProviderMode(mode);
+                  if (mode === 'local-ollama' && localEndpoint.includes('8080')) {
+                    setLocalEndpoint('http://127.0.0.1:11434');
+                  }
+                  if (mode === 'local-openai' && localEndpoint.includes('11434')) {
+                    setLocalEndpoint('http://127.0.0.1:8080/v1');
+                  }
+                }}
+                className={`px-3 py-1.5 text-xs font-mono whitespace-nowrap shrink-0 transition-colors ${
+                  providerMode === mode
+                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
+
+      {/* AI Engineer Mode Switcher */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setSubTab('chat_heal')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono border transition-colors ${
+            subTab === 'chat_heal'
+              ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
+              : 'border-slate-800 bg-[#0D111A] text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Cpu className="w-3.5 h-3.5" />
+          Engineer Chat &amp; Closed-Loop Self-Heal
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('stock_evolution')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono border transition-colors ${
+            subTab === 'stock_evolution'
+              ? 'border-emerald-400 bg-emerald-500/15 text-emerald-100'
+              : 'border-slate-800 bg-[#0D111A] text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          Stock Feature &amp; Hardware Evolution Engine
+        </button>
+      </div>
 
       {/* Model Configuration Strip */}
       <section className="bg-[#0D111A] border border-slate-800 p-4">
@@ -504,134 +824,428 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
         )}
       </section>
 
-      {/* Instant Offline Auto-Diagnose & Self-Heal Engine */}
-      <section className="bg-[#0D111A] border border-slate-800 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Wrench className="w-4 h-4 text-amber-400 shrink-0" />
-            <h2 className="text-sm font-semibold text-slate-100">
-              Instant Auto-Diagnose &amp; Self-Heal (Works 100% Offline)
-            </h2>
-          </div>
-          <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
-            {[
-              'NO PSOC FOUND',
-              'IP-Config BusyBox',
-              '67TB Wi-Fi route',
-              'PA_RAMP_ERR',
-              'lpc21isp 57600',
-              'SWD 0x07',
-              'CUDA VRAM OOM',
-            ].map((sample) => (
-              <button
-                key={sample}
-                type="button"
-                onClick={() => {
-                  setFaultInput(sample);
-                  setDiagnosis(diagnoseAndAutoCorrect(sample));
-                }}
-                className="px-2 py-0.5 border border-slate-800 bg-[#070A11] text-slate-400 hover:text-cyan-300 hover:border-slate-600"
-              >
-                {sample}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <form onSubmit={handleRunDiagnosis} className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            aria-label="Paste hardware error, fault code, or symptom"
-            value={faultInput}
-            onChange={(e) => setFaultInput(e.target.value)}
-            placeholder="Paste any error code, NSH output, SWD ACK, lpc21isp log, 67TB issue, or GTX 1050 VRAM error..."
-            className="flex-1 px-3 py-2 bg-[#070A11] border border-slate-700 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-          />
-          <button
-            type="submit"
-            className="px-4 py-2 text-xs font-mono border border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
-          >
-            Diagnose &amp; Auto-Correct
-          </button>
-        </form>
-
-        {diagnosis && (
-          <div className="border border-slate-800 bg-[#070A11] p-4 space-y-3 text-xs" data-testid="diagnosis-result">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-              <div>
-                <span
-                  className={`font-mono font-semibold ${
-                    diagnosis.severity === 'Critical'
-                      ? 'text-rose-400'
-                      : diagnosis.severity === 'Warning'
-                        ? 'text-amber-300'
-                        : 'text-cyan-300'
-                  }`}
-                >
-                  {diagnosis.severity}
-                </span>
-                <span className="text-slate-600 mx-2">·</span>
-                <span className="font-mono text-cyan-300">{diagnosis.subsystem}</span>
-                <h3 className="text-sm font-semibold text-slate-100 mt-0.5">{diagnosis.title}</h3>
+      {subTab === 'stock_evolution' ? (
+        <section className="space-y-5">
+          <div className="bg-[#0D111A] border border-emerald-500/35 p-5 space-y-4">
+            <div className="border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
+                <Sparkles className="w-3.5 h-3.5" />
+                Live App &amp; Hardware Enhancement Engine · Permission-Gated
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  void handleSendMessage(
-                    `Help me auto-correct this issue in detail:\nSymptom: ${faultInput}\nOffline Engine Diagnosis: ${diagnosis.title} (${diagnosis.rootCause})`
-                  )
-                }
-                className="px-3 py-1.5 font-mono border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap shrink-0"
-              >
-                Escalate to AI Engineer
-              </button>
+              <h2 className="text-base font-semibold text-slate-100 mt-0.5">
+                Correct &amp; Enhance Stock Features When New Information Arises
+              </h2>
+              <p className="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
+                Paste any new hardware discovery, measured voltage/pinout, datasheet revision, or enhancement request. The AI Engineer synthesizes a structured upgrade for your Persistent Memory, Debug Skills library, Runtime Custom Widgets, and hardware patch notes—applied only after passing your Permissions Policy.
+              </p>
             </div>
 
-            <p className="text-slate-300 leading-relaxed">
-              <span className="text-slate-400 font-medium">Root Cause: </span>
-              {diagnosis.rootCause}
-            </p>
+            <form onSubmit={(e) => void handleGenerateEvolution(e)} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label htmlFor="evo-board" className="block text-[11px] font-mono text-slate-400 mb-1">
+                    Target Hardware Scope
+                  </label>
+                  <select
+                    id="evo-board"
+                    value={evoBoard}
+                    onChange={(e) => setEvoBoard(e.target.value as HardwareBoardScope)}
+                    className="w-full px-2.5 py-2 bg-[#070A11] border border-slate-700 text-xs font-mono text-slate-100"
+                  >
+                    {SCOPE_OPTIONS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-3">
+                  <label htmlFor="evo-finding" className="block text-[11px] font-mono text-slate-400 mb-1">
+                    New Hardware Finding or Stock Feature Enhancement Goal
+                  </label>
+                  <input
+                    id="evo-finding"
+                    type="text"
+                    value={evoFinding}
+                    onChange={(e) => setEvoFinding(e.target.value)}
+                    placeholder="e.g., Upgraded PSoC 5LP v2.2 with opcode 0x72 current-sense check, or 67TB kernel 6.12.122 new ALSA route..."
+                    className="w-full px-3 py-2 bg-[#070A11] border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500"
+                  />
+                </div>
+              </div>
 
-            <div className="p-2.5 border border-amber-500/35 bg-amber-500/10 text-amber-200 flex items-start gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <span>
-                <span className="font-mono font-semibold">Safety Gate: </span>
-                {diagnosis.safetyCheck}
-              </span>
-            </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                  {[
+                    'Add LPC1788 SD ELF pre-flight flash size & 91-symbol guard enhancement',
+                    'Update PSoC 5LP v2.2 UniProbe 0x6F passive probe timing and safety skill',
+                    'Add CaptionCall 67TB dual-homed Wi-Fi + eth0 metric auto-heal widget',
+                  ].map((sample) => (
+                    <button
+                      key={sample}
+                      type="button"
+                      onClick={() => setEvoFinding(sample)}
+                      className="px-2 py-1 border border-slate-800 bg-[#070A11] text-slate-400 hover:text-emerald-200 hover:border-emerald-500/40"
+                    >
+                      {sample.slice(0, 46)}...
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="submit"
+                  disabled={evolving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-mono border border-emerald-400 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-50"
+                >
+                  {evolving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  Synthesize Stock Upgrade
+                </button>
+              </div>
+            </form>
 
-            <ol className="list-decimal list-inside space-y-1 text-slate-200">
-              {diagnosis.autoCorrectSteps.map((step, i) => (
-                <li key={i} className="leading-relaxed">
-                  {step}
-                </li>
-              ))}
-            </ol>
+            {evoError && (
+              <div role="alert" className="p-3 border border-rose-500/40 bg-rose-500/10 text-xs text-rose-200">
+                {evoError}
+              </div>
+            )}
 
-            {diagnosis.commands.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-slate-400">Auto-Correct Commands</span>
+            {evoAppliedMsg && (
+              <div className="p-3 border border-emerald-500/40 bg-emerald-500/10 text-xs text-emerald-200 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>{evoAppliedMsg}</span>
+              </div>
+            )}
+
+            {pendingEvoConfirm && evoProposal && (
+              <div className="p-3.5 border border-amber-500/50 bg-amber-500/10 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between text-xs">
+                <div className="text-amber-100">
+                  <div className="font-mono font-semibold text-amber-300">
+                    Permission Gate: Enhance Stock App Features
+                  </div>
+                  <p className="mt-0.5">{pendingEvoConfirm.reason}</p>
+                </div>
+                <div className="flex flex-wrap gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleCopy('diag-cmds', diagnosis.commands.join('\n'))}
-                    className="inline-flex items-center gap-1 font-mono text-cyan-300 hover:text-cyan-200"
+                    onClick={() => setPendingEvoConfirm(null)}
+                    className="px-2.5 py-1.5 font-mono border border-slate-700 text-slate-300"
                   >
-                    {copiedId === 'diag-cmds' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                    {copiedId === 'diag-cmds' ? 'Copied All' : 'Copy All'}
+                    Cancel
+                  </button>
+                  {pendingEvoConfirm.isSessionAsk && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onApproveSession('perm-app-evolve-stock');
+                        handleApplyEvolution(true);
+                      }}
+                      className="px-3 py-1.5 font-mono border border-cyan-400 bg-cyan-500/20 text-cyan-100"
+                    >
+                      Approve Session &amp; Apply
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleApplyEvolution(true)}
+                    className="px-3 py-1.5 font-mono border border-emerald-400 bg-emerald-500/20 text-emerald-100"
+                  >
+                    Confirm Once &amp; Apply
                   </button>
                 </div>
-                <pre className="p-3 bg-[#05080F] border border-slate-800 font-mono text-slate-100 overflow-x-auto leading-relaxed">
-                  <code>{diagnosis.commands.join('\n')}</code>
-                </pre>
+              </div>
+            )}
+
+            {evoProposal && (
+              <div className="p-4 bg-[#070A11] border border-cyan-500/40 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                  <div>
+                    <span className="font-mono text-cyan-400">{evoProposal.board}</span>
+                    <h3 className="text-sm font-semibold text-slate-100 mt-0.5">{evoProposal.title}</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyEvolution()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 font-mono border border-emerald-400 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Apply Stock Enhancement to App &amp; Memory
+                  </button>
+                </div>
+                <p className="text-slate-300 leading-relaxed">{evoProposal.summary}</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3 bg-[#0D111A] border border-slate-800 space-y-1">
+                    <div className="font-mono text-[11px] text-cyan-300">Memory Fact Update</div>
+                    <div className="font-semibold text-slate-100">{evoProposal.memoryFact.title}</div>
+                    <div className="text-slate-400">{evoProposal.memoryFact.detail}</div>
+                  </div>
+                  <div className="p-3 bg-[#0D111A] border border-slate-800 space-y-1">
+                    <div className="font-mono text-[11px] text-amber-300">Hardware Patch / Verification Note</div>
+                    <div className="text-slate-300">{evoProposal.hardwarePatchNote}</div>
+                  </div>
+                </div>
+                {evoProposal.newOrUpdatedSkill && (
+                  <div className="p-3 bg-[#0D111A] border border-slate-800 space-y-1">
+                    <div className="font-mono text-[11px] text-emerald-300">
+                      New / Enhanced Debug Skill: {evoProposal.newOrUpdatedSkill.title}
+                    </div>
+                    <div className="text-slate-400">{evoProposal.newOrUpdatedSkill.summary}</div>
+                  </div>
+                )}
               </div>
             )}
           </div>
-        )}
-      </section>
+        </section>
+      ) : (
+        <>
+          {/* Instant Offline Auto-Diagnose & Closed-Loop Self-Heal Runbook */}
+          <section className="bg-[#0D111A] border border-slate-800 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-amber-400 shrink-0" />
+                <h2 className="text-sm font-semibold text-slate-100">
+                  Instant Auto-Diagnose &amp; Closed-Loop Self-Heal Runbook
+                </h2>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                {[
+                  'NO PSOC FOUND',
+                  'IP-Config BusyBox',
+                  '67TB Wi-Fi route',
+                  'PA_RAMP_ERR',
+                  'lpc21isp 57600',
+                  'SWD 0x07',
+                  'CUDA VRAM OOM',
+                ].map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    onClick={() => {
+                      setFaultInput(sample);
+                      setDiagnosis(diagnoseAndAutoCorrect(sample));
+                      handleLoadRunbook(sample);
+                    }}
+                    className="px-2 py-0.5 border border-slate-800 bg-[#070A11] text-slate-400 hover:text-cyan-300 hover:border-slate-600"
+                  >
+                    {sample}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-      {/* Main 2-Column Split: AI Engineer Chat + Persistent Hardware Memory Bank */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <form onSubmit={handleRunDiagnosis} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                aria-label="Paste hardware error, fault code, or symptom"
+                value={faultInput}
+                onChange={(e) => setFaultInput(e.target.value)}
+                placeholder="Paste any error code, NSH output, SWD ACK, lpc21isp log, 67TB issue, or GTX 1050 VRAM error..."
+                className="flex-1 px-3 py-2 bg-[#070A11] border border-slate-700 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-mono border border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 whitespace-nowrap shrink-0"
+              >
+                Diagnose &amp; Build Runbook
+              </button>
+              <button
+                type="button"
+                onClick={() => handleLoadRunbook(faultInput || 'bench check')}
+                className="px-3.5 py-2 text-xs font-mono border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 whitespace-nowrap shrink-0"
+              >
+                Full Bench Self-Heal
+              </button>
+            </form>
+
+            {diagnosis && (
+              <div className="border border-slate-800 bg-[#070A11] p-4 space-y-3 text-xs" data-testid="diagnosis-result">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                  <div>
+                    <span
+                      className={`font-mono font-semibold ${
+                        diagnosis.severity === 'Critical'
+                          ? 'text-rose-400'
+                          : diagnosis.severity === 'Warning'
+                            ? 'text-amber-300'
+                            : 'text-cyan-300'
+                      }`}
+                    >
+                      {diagnosis.severity}
+                    </span>
+                    <span className="text-slate-600 mx-2">·</span>
+                    <span className="font-mono text-cyan-300">{diagnosis.subsystem}</span>
+                    <h3 className="text-sm font-semibold text-slate-100 mt-0.5">{diagnosis.title}</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleSendMessage(
+                        `Help me auto-correct this issue in detail:\nSymptom: ${faultInput}\nOffline Engine Diagnosis: ${diagnosis.title} (${diagnosis.rootCause})`
+                      )
+                    }
+                    className="px-3 py-1.5 font-mono border border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 whitespace-nowrap shrink-0"
+                  >
+                    Escalate to AI Engineer
+                  </button>
+                </div>
+
+                <p className="text-slate-300 leading-relaxed">
+                  <span className="text-slate-400 font-medium">Root Cause: </span>
+                  {diagnosis.rootCause}
+                </p>
+
+                <div className="p-2.5 border border-amber-500/35 bg-amber-500/10 text-amber-200 flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    <span className="font-mono font-semibold">Safety Gate: </span>
+                    {diagnosis.safetyCheck}
+                  </span>
+                </div>
+
+                <ol className="list-decimal list-inside space-y-1 text-slate-200">
+                  {diagnosis.autoCorrectSteps.map((step, i) => (
+                    <li key={i} className="leading-relaxed">
+                      {step}
+                    </li>
+                  ))}
+                </ol>
+
+                {diagnosis.commands.length > 0 && (
+                  <div className="space-y-1.5 pt-2 border-t border-slate-800">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-slate-400">Auto-Correct Commands</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy('diag-cmds', diagnosis.commands.join('\n'))}
+                        className="inline-flex items-center gap-1 font-mono text-cyan-300 hover:text-cyan-200"
+                      >
+                        {copiedId === 'diag-cmds' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        {copiedId === 'diag-cmds' ? 'Copied All' : 'Copy All'}
+                      </button>
+                    </div>
+                    <pre className="p-3 bg-[#05080F] border border-slate-800 font-mono text-slate-100 overflow-x-auto leading-relaxed">
+                      <code>{diagnosis.commands.join('\n')}</code>
+                    </pre>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Closed-Loop Permission-Gated Self-Heal Runbook */}
+            {runbookSteps.length > 0 && (
+              <div className="border border-cyan-500/35 bg-[#070A11] p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <div>
+                    <div className="font-mono text-[11px] text-cyan-400">
+                      Closed-Loop Self-Heal Executor · Governed by Active Permissions
+                    </div>
+                    <h3 className="text-sm font-semibold text-slate-100">{runbookTitle}</h3>
+                  </div>
+                </div>
+
+                {pendingStepGate && (
+                  <div className="p-3 border border-amber-500/50 bg-amber-500/10 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="text-amber-100">
+                      <div className="font-mono font-semibold text-amber-300">
+                        Permission Gate: {pendingStepGate.step.title}
+                      </div>
+                      <p className="mt-0.5">{pendingStepGate.reason}</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setPendingStepGate(null)}
+                        className="px-2.5 py-1 font-mono border border-slate-700 text-slate-300"
+                      >
+                        Cancel
+                      </button>
+                      {pendingStepGate.isSessionAsk && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onApproveSession(pendingStepGate.step.permissionRuleId);
+                            void handleExecuteSelfHealStep(pendingStepGate.step, true);
+                          }}
+                          className="px-3 py-1 font-mono border border-cyan-400 bg-cyan-500/20 text-cyan-100"
+                        >
+                          Approve Session &amp; Run
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleExecuteSelfHealStep(pendingStepGate.step, true)}
+                        className="px-3 py-1 font-mono border border-emerald-400 bg-emerald-500/20 text-emerald-100"
+                      >
+                        Confirm Once &amp; Run
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {runbookSteps.map((step, idx) => {
+                    const ev = evaluatePermission(
+                      permissionRules,
+                      step.permissionRuleId,
+                      sessionApprovedIds
+                    );
+                    return (
+                      <div
+                        key={step.id}
+                        className="p-3 bg-[#0D111A] border border-slate-800 space-y-1.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-semibold text-slate-100">
+                            {idx + 1}. {step.title}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-[10px] font-mono px-1.5 py-0.5 border ${
+                                step.status === 'passed'
+                                  ? 'border-emerald-500/40 text-emerald-300'
+                                  : step.status === 'blocked' || step.status === 'failed'
+                                    ? 'border-rose-500/40 text-rose-300'
+                                    : 'border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              {step.status.toUpperCase()}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={runningStepId === step.id || ev.hardBlocked}
+                              onClick={() => void handleExecuteSelfHealStep(step)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 font-mono text-[11px] border ${
+                                ev.hardBlocked
+                                  ? 'border-rose-500/40 text-rose-300 cursor-not-allowed'
+                                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                              }`}
+                            >
+                              {runningStepId === step.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : ev.hardBlocked ? (
+                                <Lock className="w-3 h-3" />
+                              ) : (
+                                <Play className="w-3 h-3" />
+                              )}
+                              Run Step
+                            </button>
+                          </div>
+                        </div>
+                        <div className="font-mono text-[11px] text-cyan-300">{step.command}</div>
+                        <div className="text-[11px] text-amber-200/80">Safety: {step.safetyGate}</div>
+                        {step.output && (
+                          <pre className="p-2 bg-[#05080F] border border-slate-800 text-[11px] font-mono text-slate-200 overflow-x-auto whitespace-pre-wrap">
+                            {step.output}
+                          </pre>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Main 2-Column Split: AI Engineer Chat + Persistent Hardware Memory Bank */}
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: AI Engineer Chat */}
         <div className="lg:col-span-8 bg-[#0D111A] border border-slate-800 flex flex-col min-h-[540px]">
           <div className="px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
@@ -833,6 +1447,8 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
           </form>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 };

@@ -5,7 +5,7 @@ import { HardwareIdeView } from './components/HardwareIdeView';
 import { AiEngineerView } from './components/AiEngineerView';
 import { ConnectCliView } from './components/ConnectCliView';
 import { HardwareSuiteView } from './components/HardwareSuiteView';
-import { ChangelogView } from './components/ChangelogView';
+import { PermissionsHubView } from './components/PermissionsHubView';
 import { ManualsDrawer } from './components/ManualsDrawer';
 import { SYSTEM_META } from './data/benchData';
 import {
@@ -25,8 +25,21 @@ import {
   INITIAL_IDE_FILES,
   IdeWorkspaceFile,
 } from './utils/hardwareIdeEngine';
+import {
+  INITIAL_RUNTIME_PLUGINS,
+  RuntimePluginSpec,
+} from './utils/advancedBenchEngine';
+import {
+  DECISION_PATTERN_PRESETS,
+  INITIAL_PERMISSION_RULES,
+  PermissionAuditEntry,
+  PermissionPolicyLevel,
+  PermissionRule,
+  applyDecisionPatternPreset,
+  applyPermissionPatch,
+} from './utils/permissionsEngine';
 
-type ActiveView = 'verify' | 'ide' | 'ai' | 'connect' | 'hardware' | 'changelog';
+type ActiveView = 'verify' | 'ide' | 'ai' | 'connect' | 'hardware' | 'permissions';
 
 const NAV_ITEMS: Array<{ id: ActiveView; label: string }> = [
   { id: 'verify', label: 'Verify & Host' },
@@ -34,7 +47,7 @@ const NAV_ITEMS: Array<{ id: ActiveView; label: string }> = [
   { id: 'ai', label: 'AI Engineer' },
   { id: 'connect', label: 'Connect & CLI' },
   { id: 'hardware', label: 'Hardware' },
-  { id: 'changelog', label: 'Change Log' },
+  { id: 'permissions', label: 'Permissions & Log' },
 ];
 
 const STORAGE_KEYS = {
@@ -43,6 +56,10 @@ const STORAGE_KEYS = {
   changelog: 'kali_lpc5lp_changelog_v1',
   ideFiles: 'kali_lpc5lp_ide_files_v1',
   skills: 'kali_lpc5lp_debug_skills_v1',
+  permissions: 'kali_lpc5lp_permissions_v1',
+  patternName: 'kali_lpc5lp_pattern_name_v1',
+  permAudit: 'kali_lpc5lp_perm_audit_v1',
+  plugins: 'kali_lpc5lp_plugins_v1',
 };
 
 const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8765';
@@ -82,6 +99,30 @@ export default function App() {
   const [debugSkills, setDebugSkills] = useState<DebugSkill[]>(() =>
     loadStoredArray<DebugSkill>(STORAGE_KEYS.skills, INITIAL_DEBUG_SKILLS)
   );
+  const [permissionRules, setPermissionRules] = useState<PermissionRule[]>(() =>
+    loadStoredArray<PermissionRule>(STORAGE_KEYS.permissions, INITIAL_PERMISSION_RULES)
+  );
+  const [activePatternName, setActivePatternName] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(STORAGE_KEYS.patternName) || 'Balanced Co-Pilot (Recommended)';
+    } catch {
+      return 'Balanced Co-Pilot (Recommended)';
+    }
+  });
+  const [permissionAudit, setPermissionAudit] = useState<PermissionAuditEntry[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEYS.permAudit);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as PermissionAuditEntry[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [runtimePlugins, setRuntimePlugins] = useState<RuntimePluginSpec[]>(() =>
+    loadStoredArray<RuntimePluginSpec>(STORAGE_KEYS.plugins, INITIAL_RUNTIME_PLUGINS)
+  );
+  // Session-scoped approvals (intentionally cleared on page reload)
+  const [sessionApprovedIds, setSessionApprovedIds] = useState<string[]>([]);
 
   // Cross-tab escalation & Kali Local Bridge state
   const [prefilledAiPrompt, setPrefilledAiPrompt] = useState<string | null>(null);
@@ -126,6 +167,38 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [debugSkills]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.permissions, JSON.stringify(permissionRules));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [permissionRules]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.patternName, activePatternName);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [activePatternName]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.permAudit, JSON.stringify(permissionAudit.slice(0, 100)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [permissionAudit]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.plugins, JSON.stringify(runtimePlugins));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [runtimePlugins]);
 
   const handleTestLocalBridge = useCallback(async () => {
     try {
@@ -244,6 +317,93 @@ export default function App() {
     setDebugSkills((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
+  const handleLogAudit = useCallback(
+    (entry: Omit<PermissionAuditEntry, 'id' | 'timestamp'>) => {
+      const created: PermissionAuditEntry = {
+        ...entry,
+        id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      };
+      setPermissionAudit((prev) => [created, ...prev.slice(0, 99)]);
+    },
+    []
+  );
+
+  const handleSetRulePolicy = useCallback(
+    (ruleId: string, policy: PermissionPolicyLevel) => {
+      setPermissionRules((prev) => applyPermissionPatch(prev, { [ruleId]: policy }).updated);
+      setActivePatternName('Custom Co-Designed Pattern');
+      handleLogAudit({
+        ruleId,
+        ruleTitle: INITIAL_PERMISSION_RULES.find((r) => r.id === ruleId)?.title || ruleId,
+        actor: 'Operator',
+        outcome: policy === 'hard_deny' ? 'blocked' : 'allowed',
+        note: `Updated permission policy to ${policy}`,
+      });
+    },
+    [handleLogAudit]
+  );
+
+  const handleApplyPermissionPreset = useCallback(
+    (presetId: string) => {
+      const preset = DECISION_PATTERN_PRESETS.find((p) => p.id === presetId);
+      setPermissionRules((prev) => applyDecisionPatternPreset(prev, presetId));
+      if (preset) {
+        setActivePatternName(preset.name);
+        handleLogAudit({
+          ruleId: preset.id,
+          ruleTitle: preset.name,
+          actor: 'Operator',
+          outcome: 'allowed',
+          note: `Applied baseline decision pattern "${preset.name}"`,
+        });
+      }
+    },
+    [handleLogAudit]
+  );
+
+  const handleApplyPermissionOverrides = useCallback(
+    (
+      patternName: string,
+      overrides: Partial<Record<string, PermissionPolicyLevel>>,
+      note: string
+    ) => {
+      setPermissionRules((prev) => applyPermissionPatch(prev, overrides).updated);
+      setActivePatternName(patternName);
+      handleLogAudit({
+        ruleId: 'co-design-pattern',
+        ruleTitle: patternName,
+        actor: 'AI Engineer',
+        outcome: 'allowed',
+        note,
+      });
+    },
+    [handleLogAudit]
+  );
+
+  const handleApproveSession = useCallback((ruleId: string) => {
+    setSessionApprovedIds((prev) => (prev.includes(ruleId) ? prev : [...prev, ruleId]));
+  }, []);
+
+  const handleClearSessionApprovals = useCallback(() => {
+    setSessionApprovedIds([]);
+    handleLogAudit({
+      ruleId: 'session-reset',
+      ruleTitle: 'Session Approvals Cleared',
+      actor: 'Operator',
+      outcome: 'allowed',
+      note: 'Cleared all temporary session-scoped approvals.',
+    });
+  }, [handleLogAudit]);
+
+  const handleAddRuntimePlugin = useCallback((plugin: RuntimePluginSpec) => {
+    setRuntimePlugins((prev) => [plugin, ...prev.filter((p) => p.id !== plugin.id)]);
+  }, []);
+
+  const handleDeleteRuntimePlugin = useCallback((id: string) => {
+    setRuntimePlugins((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
   const handleExportSnapshot = useCallback(() => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -253,6 +413,9 @@ export default function App() {
       changelog,
       ideFiles,
       debugSkills,
+      permissionRules,
+      activePatternName,
+      runtimePlugins,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -263,7 +426,7 @@ export default function App() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  }, [features, memoryFacts, changelog, ideFiles, debugSkills]);
+  }, [features, memoryFacts, changelog, ideFiles, debugSkills, permissionRules, activePatternName, runtimePlugins]);
 
   const handleImportSnapshot = useCallback((jsonText: string): { ok: boolean; message: string } => {
     try {
@@ -273,6 +436,9 @@ export default function App() {
         changelog?: ChangelogEntry[];
         ideFiles?: IdeWorkspaceFile[];
         debugSkills?: DebugSkill[];
+        permissionRules?: PermissionRule[];
+        activePatternName?: string;
+        runtimePlugins?: RuntimePluginSpec[];
       };
       let updated = 0;
       if (Array.isArray(data.features) && data.features.length > 0) {
@@ -295,10 +461,21 @@ export default function App() {
         setDebugSkills(data.debugSkills);
         updated += 1;
       }
+      if (Array.isArray(data.permissionRules) && data.permissionRules.length > 0) {
+        setPermissionRules(data.permissionRules);
+        updated += 1;
+      }
+      if (typeof data.activePatternName === 'string' && data.activePatternName.trim()) {
+        setActivePatternName(data.activePatternName.trim());
+      }
+      if (Array.isArray(data.runtimePlugins) && data.runtimePlugins.length > 0) {
+        setRuntimePlugins(data.runtimePlugins);
+        updated += 1;
+      }
       if (updated === 0) {
         return {
           ok: false,
-          message: 'JSON file did not contain valid features, memoryFacts, changelog, ideFiles, or debugSkills arrays.',
+          message: 'JSON file did not contain valid workbench memory arrays.',
         };
       }
       return { ok: true, message: `Imported hardware memory snapshot successfully (${updated} sections restored).` };
@@ -397,6 +574,13 @@ export default function App() {
             localBridgeUrl={LOCAL_BRIDGE_URL}
             localBridgeStatus={localBridgeStatus}
             onTestLocalBridge={handleTestLocalBridge}
+            permissionRules={permissionRules}
+            sessionApprovedIds={sessionApprovedIds}
+            onApproveSession={handleApproveSession}
+            onLogAudit={handleLogAudit}
+            runtimePlugins={runtimePlugins}
+            onAddPlugin={handleAddRuntimePlugin}
+            onDeletePlugin={handleDeleteRuntimePlugin}
           />
         )}
 
@@ -411,6 +595,15 @@ export default function App() {
             onDeleteMemory={handleDeleteMemory}
             prefilledPrompt={prefilledAiPrompt}
             onConsumePrefilledPrompt={() => setPrefilledAiPrompt(null)}
+            permissionRules={permissionRules}
+            sessionApprovedIds={sessionApprovedIds}
+            onApproveSession={handleApproveSession}
+            onLogAudit={handleLogAudit}
+            localBridgeUrl={LOCAL_BRIDGE_URL}
+            onAddDebugSkill={handleAddDebugSkill}
+            onAddRuntimePlugin={handleAddRuntimePlugin}
+            onAddChangelog={handleAddChangelog}
+            onOpenPermissions={() => setActiveView('permissions')}
           />
         )}
 
@@ -423,6 +616,7 @@ export default function App() {
             onTestLocalBridge={handleTestLocalBridge}
             onSetFeatureStatus={handleSetFeatureStatus}
             onAddMemoryFact={handleAddMemoryFact}
+            onEscalateToAi={handleEscalateToAi}
           />
         )}
 
@@ -436,11 +630,21 @@ export default function App() {
           />
         )}
 
-        {activeView === 'changelog' && (
-          <ChangelogView
-            entries={changelog}
-            onAddEntry={handleAddChangelog}
-            onDeleteEntry={handleDeleteChangelog}
+        {activeView === 'permissions' && (
+          <PermissionsHubView
+            rules={permissionRules}
+            activePatternName={activePatternName}
+            sessionApprovedIds={sessionApprovedIds}
+            auditLog={permissionAudit}
+            onSetRulePolicy={handleSetRulePolicy}
+            onApplyPreset={handleApplyPermissionPreset}
+            onApplyOverrides={handleApplyPermissionOverrides}
+            onClearSessionApprovals={handleClearSessionApprovals}
+            onLogAudit={handleLogAudit}
+            changelog={changelog}
+            onAddChangelog={handleAddChangelog}
+            onDeleteChangelog={handleDeleteChangelog}
+            onEscalateToAi={handleEscalateToAi}
           />
         )}
       </main>

@@ -10,8 +10,9 @@ import {
 } from '../data/kaliEngineerData';
 import { executeBenchCliCommand } from '../utils/benchEngine';
 import { CliRunbookView } from './CliRunbookView';
+import { WiringSafetyMatrix } from './WiringSafetyMatrix';
 
-type ConnectSubTab = 'matrix' | 'interactive_cli' | 'reference_runbook';
+type ConnectSubTab = 'matrix' | 'wiring_safety' | 'interactive_cli' | 'reference_runbook';
 
 interface CliHistoryLine {
   id: string;
@@ -27,6 +28,7 @@ interface ConnectCliViewProps {
   onTestLocalBridge: () => Promise<void>;
   onSetFeatureStatus: (id: string, status: FeatureVerificationStatus, note?: string) => void;
   onAddMemoryFact: (fact: { scope: HardwareBoardScope; title: string; detail: string }) => void;
+  onEscalateToAi: (prompt: string) => void;
 }
 
 const CONN_CATEGORIES: Array<'ALL' | ConnectionPathway['category']> = [
@@ -59,6 +61,7 @@ export const ConnectCliView: React.FC<ConnectCliViewProps> = ({
   onTestLocalBridge,
   onSetFeatureStatus,
   onAddMemoryFact,
+  onEscalateToAi,
 }) => {
   const [subTab, setSubTab] = useState<ConnectSubTab>('matrix');
   const [catFilter, setCatFilter] = useState<'ALL' | ConnectionPathway['category']>('ALL');
@@ -169,19 +172,20 @@ export const ConnectCliView: React.FC<ConnectCliViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header & Sub-Tabs */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-slate-800 pb-4">
+      <div className="flex flex-col gap-3 border-b border-slate-800 pb-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-100">
-            All Connection Pathways, Interactive CLI &amp; Build Runbook
+            All Connection Pathways, Visual Wiring Matrix &amp; Interactive CLI
           </h1>
           <p className="mt-1 text-sm text-slate-400">
             Every physical &amp; network interface across Kali (10.0.0.1), LPC1788 (10.0.0.2), 67TB (10.0.0.3), PSoC 5LP, RingNet C50, SDR Hub, and Local AI.
           </p>
         </div>
 
-        <div className="flex items-center border border-slate-800 bg-[#0D111A] p-1">
+        <div className="flex flex-wrap items-center gap-1.5">
           {([
             ['matrix', `Connection Matrix (${CONNECTION_PATHWAYS.length})`],
+            ['wiring_safety', 'Visual Wiring & Safety Matrix'],
             ['interactive_cli', 'Interactive Bench CLI'],
             ['reference_runbook', 'CLI Reference & Runbook'],
           ] as [ConnectSubTab, string][]).map(([id, label]) => (
@@ -189,10 +193,10 @@ export const ConnectCliView: React.FC<ConnectCliViewProps> = ({
               key={id}
               type="button"
               onClick={() => setSubTab(id)}
-              className={`px-3 py-1.5 text-xs font-mono whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3.5 py-2 text-xs font-mono border whitespace-nowrap shrink-0 transition-colors ${
                 subTab === id
-                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                  ? 'border-cyan-400 bg-cyan-500/15 text-cyan-200'
+                  : 'border-slate-800 bg-[#0D111A] text-slate-400 hover:text-slate-200 hover:border-slate-700'
               }`}
             >
               {label}
@@ -200,6 +204,11 @@ export const ConnectCliView: React.FC<ConnectCliViewProps> = ({
           ))}
         </div>
       </div>
+
+      {/* SUB-TAB: VISUAL WIRING & VOLTAGE-SAFETY MATRIX */}
+      {subTab === 'wiring_safety' && (
+        <WiringSafetyMatrix onEscalateToAi={onEscalateToAi} />
+      )}
 
       {/* SUB-TAB 1: ALL CONNECTION METHODS */}
       {subTab === 'matrix' && (

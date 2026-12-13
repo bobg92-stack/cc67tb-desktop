@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookMarked,
+  Bug,
   Check,
   CheckCircle2,
   Code2,
@@ -14,12 +15,15 @@ import {
   Loader2,
   Play,
   Plus,
+  Puzzle,
   Radar,
   RefreshCw,
+  Save,
   Search,
   ShieldAlert,
   Sparkles,
   Trash2,
+  Wrench,
 } from 'lucide-react';
 import {
   ChangelogEntry,
@@ -43,8 +47,15 @@ import {
   lintIdeFile,
   parseRetrievedSkillResponse,
 } from '../utils/hardwareIdeEngine';
+import type { RuntimePluginSpec } from '../utils/advancedBenchEngine';
+import {
+  PermissionAuditEntry,
+  PermissionRule,
+  evaluatePermission,
+} from '../utils/permissionsEngine';
+import { GdbVaultPanel, RuntimePluginPanel } from './IdeAdvancedPanels';
 
-type IdeSubMode = 'editor' | 'autodetect' | 'skills';
+type IdeSubMode = 'editor' | 'gdb_vault' | 'plugins' | 'autodetect' | 'skills';
 
 interface HardwareIdeViewProps {
   files: IdeWorkspaceFile[];
@@ -63,6 +74,13 @@ interface HardwareIdeViewProps {
   localBridgeUrl: string;
   localBridgeStatus: 'unknown' | 'connected' | 'offline';
   onTestLocalBridge: () => Promise<void>;
+  permissionRules: PermissionRule[];
+  sessionApprovedIds: string[];
+  onApproveSession: (ruleId: string) => void;
+  onLogAudit: (entry: Omit<PermissionAuditEntry, 'id' | 'timestamp'>) => void;
+  runtimePlugins: RuntimePluginSpec[];
+  onAddPlugin: (plugin: RuntimePluginSpec) => void;
+  onDeletePlugin: (id: string) => void;
 }
 
 const TARGET_IDS: IdeTargetId[] = [
@@ -144,6 +162,13 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
   localBridgeUrl,
   localBridgeStatus,
   onTestLocalBridge,
+  permissionRules,
+  sessionApprovedIds,
+  onApproveSession,
+  onLogAudit,
+  runtimePlugins,
+  onAddPlugin,
+  onDeletePlugin,
 }) => {
   const [subMode, setSubMode] = useState<IdeSubMode>('editor');
   const [activeFileId, setActiveFileId] = useState<string>(files[0]?.id ?? '');
@@ -167,9 +192,19 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
   const [forgeError, setForgeError] = useState<string | null>(null);
   const [forgeNotes, setForgeNotes] = useState<string | null>(null);
 
-  // Bridge live run output in IDE
+  // Bridge live run, save, build & permission gate state
   const [bridgeExecOut, setBridgeExecOut] = useState<string | null>(null);
+  const [lastBuildStderr, setLastBuildStderr] = useState<string | null>(null);
   const [runningBridgeVerify, setRunningBridgeVerify] = useState(false);
+  const [savingToKali, setSavingToKali] = useState(false);
+  const [buildingElfs, setBuildingElfs] = useState(false);
+  const [pendingIdeGate, setPendingIdeGate] = useState<{
+    kind: 'save' | 'build';
+    ruleId: string;
+    label: string;
+    reason: string;
+    isSessionAsk: boolean;
+  } | null>(null);
 
   // Auto-Detect Bench state
   const [detecting, setDetecting] = useState(false);
@@ -594,6 +629,9 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
         body: JSON.stringify({ action }),
       });
       const data = (await res.json()) as { ok?: boolean; stdout?: string; stderr?: string; error?: string };
+      if (!data.ok && (data.stderr || data.error)) {
+        setLastBuildStderr((data.stderr || data.error || '').trim());
+      }
       setBridgeExecOut(
         `[Bridge ${action}] ${data.ok ? 'OK' : 'ERR'}\n${(data.stdout || data.stderr || data.error || '(empty output)').trim()}`
       );
@@ -604,6 +642,153 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
     } finally {
       setRunningBridgeVerify(false);
     }
+  };
+
+  const handleSaveToKaliWorkspace = async (bypassPrompt = false) => {
+    if (!activeFile) return;
+    const ev = evaluatePermission(permissionRules, 'perm-ide-write-workspace', sessionApprovedIds);
+    if (ev.hardBlocked) {
+      onLogAudit({
+        ruleId: ev.ruleId,
+        ruleTitle: ev.ruleTitle,
+        actor: 'IDE Build',
+        outcome: 'blocked',
+        note: `Blocked saving ${activeFile.path} to Kali workspace`,
+      });
+      setBridgeExecOut(`[BLOCKED BY PERMISSIONS] ${ev.ruleTitle}: ${ev.reason}`);
+      return;
+    }
+    if (ev.requiresPrompt && !bypassPrompt) {
+      onLogAudit({
+        ruleId: ev.ruleId,
+        ruleTitle: ev.ruleTitle,
+        actor: 'IDE Build',
+        outcome: 'prompted',
+        note: `Awaiting approval to write ${activeFile.path} on Kali`,
+      });
+      setPendingIdeGate({
+        kind: 'save',
+        ruleId: ev.ruleId,
+        label: `Save ${activeFile.name} to Kali Workspace`,
+        reason: ev.reason,
+        isSessionAsk: ev.policy === 'ask_session',
+      });
+      return;
+    }
+
+    setPendingIdeGate(null);
+    setSavingToKali(true);
+    setBridgeExecOut(null);
+    onLogAudit({
+      ruleId: ev.ruleId,
+      ruleTitle: ev.ruleTitle,
+      actor: 'IDE Build',
+      outcome: ev.allowedImmediately ? 'allowed' : 'session_approved',
+      note: `Writing ${activeFile.path} via Kali Bridge /write-file`,
+    });
+
+    try {
+      const res = await fetch(`${localBridgeUrl}/write-file`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: activeFile.path, content: activeFile.content }),
+      });
+      const data = (await res.json()) as { ok?: boolean; written?: string; bytes?: number; error?: string };
+      if (!res.ok || !data.ok) {
+        setLastBuildStderr(data.error || `HTTP ${res.status}`);
+        setBridgeExecOut(`[Save to Kali ERR] ${data.error || `HTTP ${res.status}`}`);
+      } else {
+        setBridgeExecOut(`[Save to Kali OK] Wrote ${data.bytes ?? activeFile.content.length} B -> ${data.written || activeFile.path}`);
+        onAddChangelog({
+          subsystem: 'Firmware',
+          status: 'Staged',
+          title: `Saved ${activeFile.name} to Kali workspace`,
+          summary: `Path-confined save to ${data.written || activeFile.path} via Kali Bridge (:8765).`,
+          artifacts: data.written || activeFile.path,
+        });
+      }
+    } catch {
+      setBridgeExecOut(
+        `Kali Bridge (${localBridgeUrl}) is offline/standby. Start it with "lpc5lp-bench start" on Kali, or click Export to download ${activeFile.name}.`
+      );
+    } finally {
+      setSavingToKali(false);
+    }
+  };
+
+  const handleBuildElfsViaBridge = async (bypassPrompt = false) => {
+    if (!activeFile) return;
+    const ev = evaluatePermission(permissionRules, 'perm-ide-compile-lint', sessionApprovedIds);
+    if (ev.hardBlocked) {
+      onLogAudit({
+        ruleId: ev.ruleId,
+        ruleTitle: ev.ruleTitle,
+        actor: 'IDE Build',
+        outcome: 'blocked',
+        note: `Blocked running compiler build for ${activeFile.name}`,
+      });
+      setBridgeExecOut(`[BLOCKED BY PERMISSIONS] ${ev.ruleTitle}: ${ev.reason}`);
+      return;
+    }
+    if (ev.requiresPrompt && !bypassPrompt) {
+      setPendingIdeGate({
+        kind: 'build',
+        ruleId: ev.ruleId,
+        label: 'Compile ELFs & 91-Sym Audit on Kali',
+        reason: ev.reason,
+        isSessionAsk: ev.policy === 'ask_session',
+      });
+      return;
+    }
+
+    setPendingIdeGate(null);
+    setBuildingElfs(true);
+    setBridgeExecOut(null);
+    setLastBuildStderr(null);
+    onLogAudit({
+      ruleId: ev.ruleId,
+      ruleTitle: ev.ruleTitle,
+      actor: 'IDE Build',
+      outcome: ev.allowedImmediately ? 'allowed' : 'session_approved',
+      note: 'Executed build_lpc_elfs via Kali Bridge (:8765)',
+    });
+
+    try {
+      const res = await fetch(`${localBridgeUrl}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'build_lpc_elfs' }),
+      });
+      const data = (await res.json()) as { ok?: boolean; stdout?: string; stderr?: string; error?: string };
+      if (!data.ok) {
+        setLastBuildStderr((data.stderr || data.error || data.stdout || 'Build failed').trim());
+      }
+      setBridgeExecOut(
+        `[Kali Build ELFs · ${data.ok ? 'PASS' : 'FAILED'}]\n${(data.stdout || data.stderr || data.error || '(empty output)').trim()}`
+      );
+    } catch {
+      setLastBuildStderr('Kali Bridge (:8765) unreachable — run "lpc5lp-bench start" on Kali to compile live.');
+      setBridgeExecOut(
+        `Kali Bridge (${localBridgeUrl}) is standby. Start "lpc5lp-bench start" on Kali or copy the compile command below.`
+      );
+    } finally {
+      setBuildingElfs(false);
+    }
+  };
+
+  const handleLoadErrorIntoAiForge = () => {
+    if (!activeFile) return;
+    const errorContext =
+      lastBuildStderr ||
+      (lintReport && !lintReport.passed
+        ? lintReport.findings.map((f) => `L${f.line} ${f.rule}: ${f.message} (${f.fix})`).join('\n')
+        : 'Audit and fix any compiler, 91-symbol, or hardware safety warnings in this file.');
+    setForgeTarget(activeFile.target);
+    setForgeFilename(activeFile.name);
+    setIncludeActiveAsRef(true);
+    setForgePrompt(
+      `Fix the following compiler / safety errors in ${activeFile.path} while preserving all board hardware constraints:\n${errorContext}`
+    );
   };
 
   const lineNumbers = useMemo(() => {
@@ -652,9 +837,11 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
       {/* Sub-Navigation Bar */}
       <nav className="flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3" aria-label="Hardware IDE modes">
         {([
-          { id: 'editor', label: `Code, Safety Linter & AI Forge (${files.length} files)`, icon: Code2 },
-          { id: 'autodetect', label: 'Auto-Detect & Bench Self-Test', icon: Radar },
-          { id: 'skills', label: `Hardware Debug Skills & Retriever (${skills.length})`, icon: BookMarked },
+          { id: 'editor', label: `Code & AI Forge (${files.length})`, icon: Code2 },
+          { id: 'gdb_vault', label: 'GDB :3333 & Safety Vault', icon: Bug },
+          { id: 'plugins', label: `Custom Plugins (${runtimePlugins.length})`, icon: Puzzle },
+          { id: 'autodetect', label: 'Auto-Detect Self-Test', icon: Radar },
+          { id: 'skills', label: `Debug Skills (${skills.length})`, icon: BookMarked },
         ] as const).map((tab) => {
           const Icon = tab.icon;
           const active = subMode === tab.id;
@@ -663,7 +850,7 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setSubMode(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-mono border transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono border transition-colors whitespace-nowrap shrink-0 ${
                 active
                   ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
                   : 'border-slate-800 bg-[#0D111A] text-slate-400 hover:text-slate-200 hover:border-slate-700'
@@ -675,6 +862,56 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
           );
         })}
       </nav>
+
+      {/* Inline Permission Gate Banner for Save/Build */}
+      {pendingIdeGate && (
+        <div className="p-4 border border-amber-500/50 bg-amber-500/10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-xs text-amber-100">
+            <div className="font-mono font-semibold text-amber-300">
+              Permission Gate: {pendingIdeGate.label}
+            </div>
+            <p className="mt-0.5 text-amber-200/90">{pendingIdeGate.reason}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPendingIdeGate(null)}
+              className="px-2.5 py-1.5 text-xs font-mono border border-slate-700 text-slate-300"
+            >
+              Cancel
+            </button>
+            {pendingIdeGate.isSessionAsk && (
+              <button
+                type="button"
+                onClick={() => {
+                  onApproveSession(pendingIdeGate.ruleId);
+                  if (pendingIdeGate.kind === 'save') {
+                    void handleSaveToKaliWorkspace(true);
+                  } else {
+                    void handleBuildElfsViaBridge(true);
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-mono border border-cyan-400 bg-cyan-500/20 text-cyan-100"
+              >
+                Approve Session &amp; Run
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (pendingIdeGate.kind === 'save') {
+                  void handleSaveToKaliWorkspace(true);
+                } else {
+                  void handleBuildElfsViaBridge(true);
+                }
+              }}
+              className="px-3 py-1.5 text-xs font-mono border border-emerald-400 bg-emerald-500/20 text-emerald-100"
+            >
+              Confirm Once &amp; Run
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* =====================================================================
           MODE 1: CODE EDITOR + TARGET SAFETY LINTER + AI FEATURE FORGE
@@ -808,6 +1045,32 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveToKaliWorkspace()}
+                        disabled={savingToKali}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50"
+                      >
+                        {savingToKali ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
+                        Save to Kali
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleBuildElfsViaBridge()}
+                        disabled={buildingElfs}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+                      >
+                        {buildingElfs ? <Loader2 className="w-3 h-3 animate-spin" /> : <Hammer className="w-3 h-3" />}
+                        Build ELFs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleLoadErrorIntoAiForge}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono border border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20"
+                      >
+                        <Wrench className="w-3 h-3" />
+                        AI Fix Error
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleCopy('active-code', activeFile.content)}
@@ -1576,6 +1839,32 @@ export const HardwareIdeView: React.FC<HardwareIdeViewProps> = ({
             ))}
           </div>
         </section>
+      )}
+
+      {subMode === 'gdb_vault' && (
+        <GdbVaultPanel
+          localBridgeUrl={localBridgeUrl}
+          localBridgeStatus={localBridgeStatus}
+          permissionRules={permissionRules}
+          sessionApprovedIds={sessionApprovedIds}
+          onApproveSession={onApproveSession}
+          onLogAudit={onLogAudit}
+          onEscalateToAi={onEscalateToAi}
+        />
+      )}
+
+      {subMode === 'plugins' && (
+        <RuntimePluginPanel
+          plugins={runtimePlugins}
+          onAddPlugin={onAddPlugin}
+          onDeletePlugin={onDeletePlugin}
+          permissionRules={permissionRules}
+          sessionApprovedIds={sessionApprovedIds}
+          onApproveSession={onApproveSession}
+          onLogAudit={onLogAudit}
+          localBridgeUrl={localBridgeUrl}
+          onJumpToForge={() => setSubMode('editor')}
+        />
       )}
     </div>
   );

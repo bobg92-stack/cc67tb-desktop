@@ -21,6 +21,8 @@ import {
   parseRetrievedSkillResponse,
   type DebugSkillSource,
 } from './src/utils/hardwareIdeEngine';
+import { parsePermissionAdvisorResponse } from './src/utils/permissionsEngine';
+import { parseStockEvolutionResponse } from './src/utils/advancedBenchEngine';
 import type { HardwareBoardScope } from './src/data/kaliEngineerData';
 
 const execFileAsync = promisify(execFile);
@@ -394,6 +396,127 @@ async function startServer() {
             ? 429
             : 502;
       res.status(status).json({ error: `AI Feature Forge failed: ${message}` });
+    }
+  });
+
+  app.post('/api/ai/permissions/advisor', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        userGoals?: unknown;
+        currentPolicyDigest?: unknown;
+      };
+      const userGoals =
+        typeof body?.userGoals === 'string' ? body.userGoals.trim().slice(0, 2000) : '';
+      if (userGoals.length < 4) {
+        res.status(400).json({ error: 'Describe how you want permissions and automation to behave (at least 4 characters).' });
+        return;
+      }
+      const currentDigest =
+        typeof body?.currentPolicyDigest === 'string' ? body.currentPolicyDigest.slice(0, 8000) : '';
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: 'Web Gemini model is not configured on this server. Add GEMINI_API_KEY or choose a built-in Decision Pattern preset.',
+          code: 'GEMINI_KEY_MISSING',
+        });
+        return;
+      }
+
+      const prompt = [
+        'You are co-designing an operator Permission Decision Pattern with the owner of an LPC1788 + CY8CKIT-050B PSoC 5LP + RingNet C50 + CaptionCall 67TB + Kali Linux hardware bench.',
+        'Allowed policy values ONLY: "auto_allow", "ask_session", "require_confirm", "hard_deny".',
+        'CRITICAL INVARIANT: perm-hw-67tb-factory-p3 and perm-hw-forbidden-rails MUST stay "hard_deny".',
+        `CURRENT RULES:\n${currentDigest}`,
+        `OPERATOR GOALS:\n${userGoals}`,
+        'Return ONLY a single JSON object (no extra prose) with exact keys:',
+        '{"patternName":"short name","summary":"2-sentence rationale explaining the trade-off","questionsToReview":["follow-up question 1","follow-up question 2"],"recommendedOverrides":{"perm-...":"auto_allow|ask_session|require_confirm|hard_deny"}}',
+      ].join('\n\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+      });
+
+      const rawText = response.text?.trim() || '';
+      if (!rawText) {
+        res.status(502).json({ error: 'Permission advisor returned an empty response. Please retry.' });
+        return;
+      }
+
+      const advice = parsePermissionAdvisorResponse(rawText);
+      res.json({ ok: true, advice, model: 'gemini-4-hydrogen' });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unexpected server error';
+      res.status(502).json({ error: `Permission advisor failed: ${message}` });
+    }
+  });
+
+  app.post('/api/ai/evolve', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        newInformation?: unknown;
+        board?: unknown;
+        systemPrompt?: unknown;
+      };
+      const newInformation =
+        typeof body?.newInformation === 'string' ? body.newInformation.trim().slice(0, 4000) : '';
+      if (newInformation.length < 6) {
+        res.status(400).json({ error: 'Provide the new hardware finding, datasheet detail, or feature enhancement goal (at least 6 characters).' });
+        return;
+      }
+      const validBoards = new Set<HardwareBoardScope>([
+        'Kali Host (HP 15)',
+        'LPC1788 NuttX',
+        'PSoC 5LP v2.2',
+        'RingNet C50',
+        'CaptionCall 67TB',
+        'RF / SDR & ESP32',
+      ]);
+      const board: HardwareBoardScope =
+        typeof body?.board === 'string' && validBoards.has(body.board as HardwareBoardScope)
+          ? (body.board as HardwareBoardScope)
+          : 'LPC1788 NuttX';
+
+      const systemPrompt =
+        typeof body?.systemPrompt === 'string'
+          ? body.systemPrompt.slice(0, 22000)
+          : 'You are the Senior Hardware & Software Engineer evolving this multi-board bench app.';
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: 'Web Gemini model is not configured on this server. Add GEMINI_API_KEY or switch to Local Ollama.',
+          code: 'GEMINI_KEY_MISSING',
+        });
+        return;
+      }
+
+      const prompt = [
+        `NEW BENCH INFORMATION OR ENHANCEMENT REQUEST (Target Board: ${board}):`,
+        newInformation,
+        'Synthesize a structured upgrade that corrects or enhances stock features in BOTH the workbench app (memory fact, debug skill, optional zero-rebuild runtime plugin) AND the target hardware (patch/command notes).',
+        'Return ONLY a single JSON object with these keys:',
+        '{"title":"string","board":"' + board + '","summary":"2-sentence explanation","memoryFact":{"scope":"' + board + '","title":"short title","detail":"concise factual update"},"newOrUpdatedSkill":{"title":"skill title","category":"USB / Bus|Firmware / ELF|RF / SDR|Recovery / Boot|Analog / Power|Host / AI","symptoms":["..."],"summary":"...","steps":["..."],"commands":["..."],"safetyGate":"..."},"newPlugin":{"name":"widget title","board":"' + board + '","description":"...","metrics":[{"label":"...","value":"...","tone":"cyan"}],"actions":[{"id":"act-1","label":"button label","commandText":"exact cli cmd","permissionRuleId":"perm-debug-read-probes"}]},"hardwarePatchNote":"exact firmware/device change instructions"}',
+      ].join('\n\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: { systemInstruction: systemPrompt },
+      });
+
+      const rawText = response.text?.trim() || '';
+      if (!rawText) {
+        res.status(502).json({ error: 'Stock evolution engine returned an empty response. Please retry.' });
+        return;
+      }
+
+      const proposal = parseStockEvolutionResponse(rawText, board, newInformation);
+      res.json({ ok: true, proposal, model: 'gemini-4-hydrogen' });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unexpected server error';
+      res.status(502).json({ error: `Stock feature evolution failed: ${message}` });
     }
   });
 

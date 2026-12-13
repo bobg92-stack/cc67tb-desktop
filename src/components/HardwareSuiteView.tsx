@@ -5,9 +5,10 @@ import { CaptionCallView } from './CaptionCallView';
 import { WiringView } from './WiringView';
 import { LcdStudioView } from './LcdStudioView';
 import { ElfCatalogView } from './ElfCatalogView';
+import { LiveTelemetryPanel } from './LiveTelemetryPanel';
 import { HardwareBoardScope } from '../data/kaliEngineerData';
 
-export type HardwareSubTab = 'unified' | 'topology' | 'captioncall' | 'wiring' | 'lcd' | 'elfs';
+export type HardwareSubTab = 'unified' | 'telemetry' | 'topology' | 'captioncall' | 'wiring' | 'lcd' | 'elfs';
 
 interface HardwareSuiteViewProps {
   initialTab?: HardwareSubTab;
@@ -20,6 +21,7 @@ interface HardwareSuiteViewProps {
 
 const HARDWARE_TABS: Array<{ id: HardwareSubTab; label: string }> = [
   { id: 'unified', label: 'United Device GUIs' },
+  { id: 'telemetry', label: 'Live Scope / LA16 / SDR' },
   { id: 'topology', label: 'Topology & Inventory' },
   { id: 'captioncall', label: '67TB & Wideband SDR' },
   { id: 'wiring', label: 'Wiring & Pinouts' },
@@ -73,6 +75,13 @@ export const HardwareSuiteView: React.FC<HardwareSuiteViewProps> = ({
           onJumpToCli={onJumpToCli}
           onEscalateToAi={onEscalateToAi}
           onAddMemoryFact={onAddMemoryFact}
+        />
+      )}
+      {subTab === 'telemetry' && (
+        <LiveTelemetryPanel
+          localBridgeUrl={localBridgeUrl}
+          localBridgeStatus={localBridgeStatus}
+          onEscalateToAi={onEscalateToAi}
         />
       )}
       {subTab === 'topology' && (

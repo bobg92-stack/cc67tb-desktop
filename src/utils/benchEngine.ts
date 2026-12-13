@@ -641,7 +641,8 @@ export function buildEngineerSystemPrompt(
   memoryFacts: MemoryFact[],
   changelog: ChangelogEntry[],
   compactForLocal4Gb = false,
-  debugSkills: DebugSkill[] = []
+  debugSkills: DebugSkill[] = [],
+  permissionDigest = ''
 ): string {
   const summary = computeFeatureSummary(features);
   const confirmedList = features
@@ -675,6 +676,19 @@ export function buildEngineerSystemPrompt(
           .join('\n')
       : '';
 
+  const capabilitiesBlock =
+    'ACTIVE WORKBENCH CAPABILITIES YOU CAN USE & ENHANCE:\n' +
+    '1. Hardware IDE (Editor, Safety Linter, AI Feature Forge, Live Kali Bridge Save/Build/Deploy, 91-sym ELF check).\n' +
+    '2. Visual Wiring & Voltage-Safety Conflict Matrix (checks J10/J11 3.3V, J15 SWD/USB clashes, P0[2]/P0[4], JFET TX, BAT+/-).\n' +
+    '3. Live Telemetry & Device Mirror (PSoC 5LP Scope/LA16 CSV + SPI/I2C decode, LPC1788 screen.bmp, SDR :8090, 67TB MQTT).\n' +
+    '4. GDB RSP (:3333) 6-FPB Debugger, RingNet 0x20004000 RFNT Mailbox Inspector, ARM HardFault CFSR/HFSR Decoder & Pre-Flash Vault.\n' +
+    '5. Zero-Rebuild Runtime Custom Tool Plugins & Stock Feature Evolution Engine (updates stock skills, memory, widgets, and hardware patches when new information arrives).\n' +
+    '6. Closed-Loop Self-Healing Runbooks governed by the Operator Permission Decision Pattern.';
+
+  const permissionsBlock = permissionDigest
+    ? `ACTIVE OPERATOR PERMISSION DECISION PATTERN (STRICTLY RESPECT THESE LEVELS):\n${permissionDigest}`
+    : '';
+
   return [
     'You are the dedicated Senior Embedded Hardware & Kali Linux Systems Engineer for this multi-board bench.',
     `HOST LAPTOP: ${KALI_HOST_PROFILE.model}, Kali Linux, 8 GB RAM, NVIDIA GTX 1050 4 GB VRAM, workspace ${KALI_HOST_PROFILE.workspacePath}, bench IP 10.0.0.1/24.`,
@@ -686,13 +700,15 @@ export function buildEngineerSystemPrompt(
 - CaptionCall 67TB ("Bonanza" Rev 5): NXP i.MX6DL (2x Cortex-A9 @ 792 MHz, 1 GB DDR3, SanDisk SEM04G 3.68 GiB eMMC, HAB unfused imxotp read 6 = 0x0, NO populated USB/microSD — black part by S1 is fuse F1), Live Debian 13 Trixie armhf (Linux 6.12.121, 1024x600 ft5x06 touch, 10.0.0.3/24 bonanza-eth0 never-default=true, ethaddr=48:65:EE:22:41:C2, Mosquitto :1883, safe-mute 121.5 dB SPL audio, factory mmcblk1p3 untouched, full SHA-256 backups in /home/bg9211014/captioncall_backups/). J5 UART (115200 8N1 3.3V): J5-1=GND, J5-3=RX, J5-4=TX via bypassed ESP32 CP2102 (EN->GND) or LPC J15-7/8. RAM boot: bonanza_bench.py boot-66 (/var/lib/tftpboot/ uImage-6.6-bonanza + SYSV BusyBox 1.31.0 uRamdisk-ramonly.uimage; mkimage -n "Linux-BSP99.0-CC9.9.9.9"). Unpopulated J9 ARM JTAG (1=VTREF no-pwr, 3/5=GND, 2=TMS, 4=TCK, 6=TDO, 8=TDI, 10=nSRST), factory SW1 1=ON 2=OFF.
 - Wideband SDR Hub: rf_bench_hub.py (:8090 Web Waterfall, :1234 rtl_tcp, 9 presets).`,
     'NON-NEGOTIABLE SAFETY RULES: (1) CY8CKIT J10/J11 MUST be 3.3 V before wiring Port D or 67TB I2C2 (/dev/i2c-1; NEVER touch 67TB /dev/i2c-0). (2) Leave PSoC P0[2] & P0[4] open. (3) P12[6..7] is logic-level ONLY (NO +/-12V RS-232 from P7). (4) Power 67TB ONLY from 12 V jack J7; never feed VCC into J5/J9; never run UniProbe AUTO on live 67TB; keep factory p3 untouched. (5) RingNet TX <= +14 dBm on J15-2, remove BAT+/-; NEVER power ESP32-D from J15-2 (use J23 +5 V >= 500 mA). (6) NEVER transmit into powered JFET HF whip. (7) NEVER read 0x2008c110 on LPC1788, never run build_ui_sdcard_catalog.sh, and never touch host USB 04b4:5682. (8) Flash LPC1788 strictly at 57600 baud (12 MHz crystal).',
+    capabilitiesBlock,
+    permissionsBlock,
     `VERIFICATION STATE (${summary.confirmed}/${summary.total} confirmed, ${summary.assumed} assumed, ${summary.issue} issues):`,
     confirmedList,
     pendingList ? `ASSUMED / NEEDS VERIFICATION:\n${pendingList}` : 'All features confirmed.',
     `PERSISTENT HARDWARE MEMORY:\n${pinnedMemories}`,
     activeSkillsBlock,
     `RECENT CHANGE LOG:\n${recentChanges}`,
-    'Evidence discipline: always distinguish Live-verified facts from Assumed, Historical, or Proposed items. Warn immediately if a command risks hardware damage, and provide exact copy-pasteable Kali/NSH/67TB/psoc-cli/ringtool.elf commands to verify and auto-correct issues.',
+    'Evidence discipline: always distinguish Live-verified facts from Assumed, Historical, or Proposed items. Warn immediately if a command risks hardware damage, respect the operator Permission Decision Pattern, and provide exact copy-pasteable Kali/NSH/67TB/psoc-cli/ringtool.elf commands or stock enhancement updates.',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -752,6 +768,11 @@ ALLOWED_ACTIONS = {
     "cp2102_check": ["bash", "-lc", "ls -l /dev/serial/by-id/usb-Silicon_Labs_CP2102* /dev/ttyACM* /dev/ttyUSB* 2>/dev/null || echo 'No CP2102/ACM/USB serial nodes found'"],
     "tftp_check": ["bash", "-lc", "systemctl is-active tftpd-hpa || true; ls -lh /var/lib/tftpboot/ /srv/tftp/ 2>/dev/null || true"],
     "bonanza_probe": ["python3", f"{WORKSPACE}/bonanza_bench.py", "probe", "--wait", "10"],
+    "gdb_regs_info": ["gdb-multiarch", "-batch", "-ex", "target extended-remote 10.0.0.2:3333", "-ex", "monitor info", "-ex", "info registers"],
+    "psoc_dmm_read": ["python3", f"{WORKSPACE}/psoc5lp_coproc/psoc_cli.py", "dmm", "--pga", "1"],
+    "sha256_vault_check": ["bash", "-lc", f"ls -l {WORKSPACE}/nuttx/nuttx.bin {WORKSPACE}/psoc5lp_coproc/psoc5lp_coproc.bin 2>/dev/null || true; (cd /home/bg9211014/captioncall_backups && sha256sum -c SHA256SUMS 2>/dev/null) || echo 'CaptionCall backup SHA256SUMS not on this host'"],
+    "lpc_screen_check": ["curl", "-sfI", "--max-time", "2", "http://10.0.0.2/screen.bmp"],
+    "build_lpc_elfs": ["bash", "-lc", f"make -C {WORKSPACE}/apps_elf_ui 2>&1 | tail -n 40"],
 }
 
 
@@ -779,6 +800,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 "tools": {
                     "arm_gcc": bool(shutil.which("arm-none-eabi-gcc")),
                     "lpc21isp": bool(shutil.which("lpc21isp")),
+                    "gdb_multiarch": bool(shutil.which("gdb-multiarch")),
                     "ollama": bool(shutil.which("ollama")),
                     "nvidia_smi": bool(shutil.which("nvidia-smi")),
                 },
@@ -788,6 +810,30 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "Unknown route"})
 
     def do_POST(self):
+        if self.path == "/write-file":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(min(length, 262144))
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._send_json(400, {"error": "Invalid JSON"})
+                return
+            rel_path = str(data.get("relPath", "")).strip().lstrip("/")
+            content = str(data.get("content", ""))
+            if not rel_path or ".." in rel_path.split("/"):
+                self._send_json(400, {"error": "Invalid relative workspace path"})
+                return
+            base_real = os.path.realpath(WORKSPACE)
+            target_real = os.path.realpath(os.path.join(base_real, rel_path))
+            if not target_real.startswith(base_real + os.sep):
+                self._send_json(403, {"error": "Path escapes workspace boundary"})
+                return
+            os.makedirs(os.path.dirname(target_real), exist_ok=True)
+            with open(target_real, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            self._send_json(200, {"ok": True, "path": target_real, "bytes": len(content.encode("utf-8"))})
+            return
+
         if self.path != "/run":
             self._send_json(404, {"error": "Unknown route"})
             return
@@ -809,7 +855,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 ALLOWED_ACTIONS[action],
                 capture_output=True,
                 text=True,
-                timeout=20,
+                timeout=25,
             )
             self._send_json(200, {
                 "ok": proc.returncode == 0,
@@ -819,7 +865,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 "stderr": proc.stderr[-4000:],
             })
         except subprocess.TimeoutExpired:
-            self._send_json(504, {"error": f"Action '{action}' timed out after 20s"})
+            self._send_json(504, {"error": f"Action '{action}' timed out after 25s"})
 
 
 if __name__ == "__main__":
