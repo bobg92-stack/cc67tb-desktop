@@ -1,14 +1,98 @@
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  generateDesktopEntry,
+  generateOneClickKaliInstaller,
+  generateReadmeKaliInstall,
+  sanitizeInstallerOptions,
+  type KaliInstallerOptions,
+} from './src/utils/kaliInstaller';
+import { generateKaliBridgeScript, generateKaliStartScript } from './src/utils/benchEngine';
+import { generateUnifiedBenchScript } from './src/utils/unifiedBenchState';
+
+const execFileAsync = promisify(execFile);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+const SOURCE_ALLOWLIST = [
+  '.env.example',
+  '.gitignore',
+  'index.html',
+  'metadata.json',
+  'package.json',
+  'server.ts',
+  'tsconfig.json',
+  'vite.config.ts',
+  'src',
+];
+
+const PUBLIC_REFERENCED_ASSETS = [
+  'assets/aistudio/67TB_AND_PSOC5LP_HUMAN_USER_GUIDE_faeb88c7.md',
+  'assets/aistudio/CAPTIONCALL_67TB_CONNECTION_GUIDE_87c5c00b.md',
+  'assets/aistudio/LPC5LP_USER_MANUAL_446bfa06.md',
+  'assets/aistudio/LPC1788_PSOC5LP_SYSTEM_DOCUMENTATION_6a64c576.md',
+  'assets/aistudio/BONANZA_STATUS_AND_ROADMAP_e8e97778.md',
+  'assets/aistudio/CAPTIONCALL_PROJECT_CURRENT_STATE_20261211_7bbef34d.md',
+  'assets/aistudio/WIDEBAND_RF_AND_SDR_BENCH_PLAN_1bed9575.md',
+  'assets/aistudio/IMG_20261209_173208858_bf7efb73.jpg',
+  'assets/aistudio/IMG_20261209_173212368_dc8bd50a.jpg',
+  'assets/aistudio/IMG_20261209_173227471_cd404917.jpg',
+  'assets/aistudio/IMG_20261209_204627915_HDR_7e40cb87.jpg',
+  'assets/aistudio/IMG_20261209_204610973_HDR_50e47032.jpg',
+];
+
+function copyCleanAppSource(destDir: string) {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of SOURCE_ALLOWLIST) {
+    const srcPath = path.join(__dirname, entry);
+    if (fs.existsSync(srcPath)) {
+      fs.cpSync(srcPath, path.join(destDir, entry), { recursive: true });
+    }
+  }
+  const publicDest = path.join(destDir, 'public');
+  for (const rel of PUBLIC_REFERENCED_ASSETS) {
+    const srcPath = path.join(__dirname, 'public', rel);
+    if (fs.existsSync(srcPath)) {
+      const dstPath = path.join(publicDest, rel);
+      fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+      fs.copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
+function parseInstallerQuery(req: Request): KaliInstallerOptions {
+  const q = req.query;
+  const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'http';
+  const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || `127.0.0.1:${PORT}`;
+  const defaultOrigin = process.env.APP_URL?.trim() || `${proto}://${host}`;
+  const boolParam = (val: unknown, fallback: boolean): boolean => {
+    if (val === '0' || val === 'false') return false;
+    if (val === '1' || val === 'true') return true;
+    return fallback;
+  };
+  return sanitizeInstallerOptions({
+    workspaceDir: typeof q.workspace === 'string' ? q.workspace : undefined,
+    appOrigin: typeof q.origin === 'string' ? q.origin : defaultOrigin,
+    ollamaModel: typeof q.model === 'string' ? q.model : undefined,
+    installAptTools: boolParam(q.apt, true),
+    configureZram: boolParam(q.zram, true),
+    installOllama: boolParam(q.ollama, true),
+    createDesktopLauncher: boolParam(q.desktop, true),
+    port: typeof q.port === 'string' ? Number(q.port) : undefined,
+    bridgePort: typeof q.bridgePort === 'string' ? Number(q.bridgePort) : undefined,
+  });
+}
 
 interface ChatMessageInput {
   role: 'user' | 'assistant';
@@ -149,6 +233,78 @@ async function startServer() {
       res.status(status).json({
         error: `Web model request failed: ${message}`,
       });
+    }
+  });
+
+  app.get('/api/installer/install.sh', (req: Request, res: Response) => {
+    const opts = parseInstallerQuery(req);
+    const script = generateOneClickKaliInstaller(opts);
+    res.setHeader('Content-Type', 'text/x-shellscript; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="install_lpc5lp_workbench.sh"');
+    res.send(script);
+  });
+
+  app.get('/api/installer/source-bundle.tar.gz', async (_req: Request, res: Response) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpc5lp-src-'));
+    try {
+      const stageDir = path.join(tmpDir, 'src');
+      copyCleanAppSource(stageDir);
+      const outArchive = path.join(tmpDir, 'lpc5lp-source.tar.gz');
+      await execFileAsync('tar', ['-czf', outArchive, '-C', stageDir, '.'], {
+        timeout: 25000,
+      });
+      const buf = fs.readFileSync(outArchive);
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', 'attachment; filename="lpc5lp-workbench-source.tar.gz"');
+      res.setHeader('Content-Length', String(buf.length));
+      res.send(buf);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to build source archive';
+      res.status(500).json({ error: msg });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  app.get('/api/installer/kali-package.tar.gz', async (req: Request, res: Response) => {
+    const opts = parseInstallerQuery(req);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpc5lp-kali-'));
+    try {
+      const rootName = 'lpc5lp-workbench-kali';
+      const pkgDir = path.join(tmpDir, rootName);
+      const appSubDir = path.join(pkgDir, 'app');
+      copyCleanAppSource(appSubDir);
+
+      const writeExec = (name: string, content: string, mode = 0o755) => {
+        const dest = path.join(pkgDir, name);
+        fs.writeFileSync(dest, content, { encoding: 'utf-8', mode });
+      };
+
+      writeExec('install_lpc5lp_workbench.sh', generateOneClickKaliInstaller(opts), 0o755);
+      writeExec('kali_bench_bridge.py', generateKaliBridgeScript(), 0o755);
+      writeExec('start_kali_lpc5lp.sh', generateKaliStartScript(), 0o755);
+      writeExec('unite_bench.sh', generateUnifiedBenchScript(), 0o755);
+      writeExec('lpc5lp-workbench.desktop', generateDesktopEntry(opts), 0o755);
+      writeExec('README_KALI_INSTALL.txt', generateReadmeKaliInstall(opts), 0o644);
+
+      const outArchive = path.join(tmpDir, 'lpc5lp-workbench-kali-installer.tar.gz');
+      await execFileAsync('tar', ['-czf', outArchive, '-C', tmpDir, rootName], {
+        timeout: 30000,
+      });
+
+      const buf = fs.readFileSync(outArchive);
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="lpc5lp-workbench-kali-installer.tar.gz"'
+      );
+      res.setHeader('Content-Length', String(buf.length));
+      res.send(buf);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to package Kali installer bundle';
+      res.status(500).json({ error: msg });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 

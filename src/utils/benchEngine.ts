@@ -399,8 +399,23 @@ export function executeBenchCliCommand(
         '  remember <note>        Save a new hardware/software note into persistent memory',
         '  manuals                List all attached bench manuals & reference files',
         '  unite                  Show one-shot commands uniting Kali, LPC1788, PSoC 5LP, and 67TB GUIs',
+        '  install                Show one-click Kali Linux desktop installer & lpc5lp-bench CLI commands',
         '  lookup <term>          Search authoritative NSH, ringtool.elf, psoc_cli.py & GDB commands',
         '  clear                  Clear terminal output',
+      ],
+    };
+  }
+
+  if (cmd === 'install' || cmd === 'launcher') {
+    return {
+      status: 'ok',
+      lines: [
+        'One-Click Kali Linux Desktop Installer & Launcher:',
+        '  1. Click "Download Full Kali Installer (.tar.gz)" in Verify & Host (bundles full app + 6 manuals + scripts).',
+        '  2. Run in Kali terminal:',
+        '     tar -xzf ~/Downloads/lpc5lp-workbench-kali-installer.tar.gz -C /tmp && bash /tmp/lpc5lp-workbench-kali/install_lpc5lp_workbench.sh',
+        '  3. Installed CLI commands: lpc5lp-bench {start|stop|restart|status|doctor|unite|uninstall}',
+        '  4. Desktop & Menu shortcut: "LPC5LP Hardware Bench" (launches Ollama + Bridge :8765 + App :3000 in Chromium --app mode).',
       ],
     };
   }
@@ -676,13 +691,13 @@ PORT = int(os.environ.get("KALI_BRIDGE_PORT", "8765"))
 ALLOWED_ACTIONS = {
     "gpu_ram": ["bash", "-lc", "nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader 2>/dev/null || echo 'nvidia-smi unavailable'; free -h | sed -n '1,3p'"],
     "usb_devices": ["bash", "-lc", "lsusb | grep -iE '04b4:f232|0bda:2838|0403:|1dd5:|1781:' || echo 'No bench USB devices detected'"],
-    "ping_bench": ["bash", "-lc", "for ip in 10.0.0.2 10.0.0.3; do ping -c 1 -W 1 $ip >/dev/null && echo \"$ip: ONLINE\" || echo \"$ip: OFFLINE\"; done"],
+    "ping_bench": ["bash", "-lc", "for ip in 10.0.0.2 10.0.0.3; do ping -c 1 -W 1 $ip >/dev/null && echo \\"$ip: ONLINE\\" || echo \\"$ip: OFFLINE\\"; done"],
     "psoc_selftest": ["python3", f"{WORKSPACE}/psoc5lp_coproc/psoc_cli.py", "--selftest"],
     "psoc_info": ["python3", f"{WORKSPACE}/psoc5lp_coproc/psoc_cli.py", "info"],
     "sdr_status": ["curl", "-sf", "--max-time", "2", "http://10.0.0.1:8090/api/status"],
     "lpc_ps": ["curl", "-sf", "--max-time", "2", "http://10.0.0.2/api/cmd?c=ps"],
     "ollama_tags": ["curl", "-sf", "--max-time", "2", "http://127.0.0.1:11434/api/tags"],
-    "elf_symbol_check": ["bash", "-lc", f"comm -23 <(arm-none-eabi-nm -u {WORKSPACE}/sdcard_pack/bin/*.elf | awk '$1==\"U\"{{print $2}}' | LC_ALL=C sort -u) <(LC_ALL=C sort -u {WORKSPACE}/apps/sdcard_syms.txt) || true"],
+    "elf_symbol_check": ["bash", "-lc", f"comm -23 <(arm-none-eabi-nm -u {WORKSPACE}/sdcard_pack/bin/*.elf | awk '$1==\\"U\\"{{print $2}}' | LC_ALL=C sort -u) <(LC_ALL=C sort -u {WORKSPACE}/apps/sdcard_syms.txt) || true"],
     "bonanza_status": ["ssh", "-o", "ConnectTimeout=3", "-o", "BatchMode=yes", "bonanza@10.0.0.3", "uname -r && bonanza-hw status"],
     "bonanza_hw_status": ["ssh", "-o", "ConnectTimeout=3", "-o", "BatchMode=yes", "bonanza@10.0.0.3", "bonanza-hw status"],
     "bonanza_safe_mute": ["ssh", "-o", "ConnectTimeout=3", "-o", "BatchMode=yes", "bonanza@10.0.0.3", "sudo bonanza-hw audio mute"],

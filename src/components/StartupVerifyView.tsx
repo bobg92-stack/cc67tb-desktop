@@ -23,6 +23,7 @@ import {
   generateKaliBridgeScript,
   generateKaliStartScript,
 } from '../utils/benchEngine';
+import { KaliInstallerPanel } from './KaliInstallerPanel';
 
 interface StartupVerifyViewProps {
   features: StartupFeatureCheck[];
@@ -317,6 +318,9 @@ export const StartupVerifyView: React.FC<StartupVerifyViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* One-Click Kali Linux Desktop Installer & Launcher */}
+      <KaliInstallerPanel />
 
       {/* Optional Add Custom Feature Check Form */}
       {showAddForm && (
