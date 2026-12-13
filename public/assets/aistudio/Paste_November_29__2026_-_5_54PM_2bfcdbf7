@@ -1,0 +1,1518 @@
+──(bg9211014🎃kali)-[~]
+└─$ cd /home/bg9211014/lpc1788_workspace && {
+  echo "=== readline dir ==="
+  ls -1 apps/system/readline
+  echo "=== readline macros ==="
+  grep -rnE 'RL_GETC|RL_PUTC|RL_WRITE|fflush' apps/system/readline/
+  echo "=== apps/system/readline/std_readline.c ==="
+  cat apps/system/readline/std_readline.c
+  echo "=== apps/system/readline/readline.c ==="
+  cat apps/system/readline/readline.c
+  echo "=== apps/graphics/nxwm/src/cnxterm.cxx ==="
+  cat apps/graphics/nxwm/src/cnxterm.cxx
+  echo "=== nuttx/graphics/nxterm files ==="
+  ls -1 nuttx/graphics/nxterm
+  for f in nuttx/graphics/nxterm/nxterm_driver.c nuttx/graphics/nxterm/nxterm_putc.c; do
+    [ -f "$f" ] && echo "=== $f ===" && cat "$f"
+  done
+}
+=== readline dir ===
+CMakeLists.txt
+Kconfig
+Make.defs
+Make.dep
+Makefile
+readline.c
+readline.c.home.bg9211014.lpc1788_workspace.apps.system.readline_1.o
+readline.c.home.bg9211014.lpc1788_workspace.apps.system.readline.o
+readline_common.c
+readline_common.c.home.bg9211014.lpc1788_workspace.apps.system.readline_1.o
+readline_common.c.home.bg9211014.lpc1788_workspace.apps.system.readline.o
+readline_fd.c
+readline_fd.c.home.bg9211014.lpc1788_workspace.apps.system.readline_1.o
+readline_fd.c.home.bg9211014.lpc1788_workspace.apps.system.readline.o
+readline.h
+readline_stream.c
+readline_stream.c.home.bg9211014.lpc1788_workspace.apps.system.readline_1.o
+readline_stream.c.home.bg9211014.lpc1788_workspace.apps.system.readline.o
+=== readline macros ===
+apps/system/readline/readline_common.c:190:  RL_PUTC(vtbl, ' ');
+apps/system/readline/readline_common.c:191:  RL_PUTC(vtbl, ' ');
+apps/system/readline/readline_common.c:200:      RL_PUTC(vtbl, name[j]);
+apps/system/readline/readline_common.c:203:  RL_PUTC(vtbl, '\n');
+apps/system/readline/readline_common.c:485:          RL_PUTC(vtbl, single[prefix_len + i]);
+apps/system/readline/readline_common.c:489:      RL_PUTC(vtbl, suffix);
+apps/system/readline/readline_common.c:499:  RL_PUTC(vtbl, '\n');
+apps/system/readline/readline_common.c:526:          RL_PUTC(vtbl, ' ');
+apps/system/readline/readline_common.c:527:          RL_PUTC(vtbl, ' ');
+apps/system/readline/readline_common.c:531:              RL_PUTC(vtbl, name[i]);
+apps/system/readline/readline_common.c:534:          RL_PUTC(vtbl, '\n');
+apps/system/readline/readline_common.c:548:            RL_PUTC(vtbl, common[prefix_len + i]);
+apps/system/readline/readline_common.c:561:          RL_PUTC(vtbl, g_readline_prompt[i]);
+apps/system/readline/readline_common.c:567:      RL_PUTC(vtbl, buf[i]);
+apps/system/readline/readline_common.c:692:              RL_PUTC(vtbl, name[j]);
+apps/system/readline/readline_common.c:712:          RL_PUTC(vtbl, '\n');
+apps/system/readline/readline_common.c:754:                  RL_PUTC(vtbl, g_readline_prompt[i]);
+apps/system/readline/readline_common.c:760:              RL_PUTC(vtbl, buf[i]);
+apps/system/readline/readline_common.c:964:  RL_PUTC(vtbl, '\r');
+apps/system/readline/readline_common.c:965:  RL_WRITE(vtbl, g_erasetoeol, sizeof(g_erasetoeol));
+apps/system/readline/readline_common.c:971:          RL_PUTC(vtbl, g_readline_prompt[i]);
+apps/system/readline/readline_common.c:977:      RL_WRITE(vtbl, buf, nch);
+apps/system/readline/readline_common.c:982:      RL_WRITE(vtbl, g_curleft, sizeof(g_curleft));
+apps/system/readline/readline_common.c:1006:  RL_WRITE(vtbl, g_erasetoeol, sizeof(g_erasetoeol));
+apps/system/readline/readline_common.c:1010:      RL_WRITE(vtbl, buf + cursor, nch - cursor);
+apps/system/readline/readline_common.c:1013:          RL_WRITE(vtbl, g_curleft, sizeof(g_curleft));
+apps/system/readline/readline_common.c:1039:  RL_PUTC(vtbl, '\r');
+apps/system/readline/readline_common.c:1040:  RL_WRITE(vtbl, g_erasetoeol, sizeof(g_erasetoeol));
+apps/system/readline/readline_common.c:1044:      RL_WRITE(vtbl, faillabel, sizeof(faillabel) - 1);
+apps/system/readline/readline_common.c:1048:      RL_WRITE(vtbl, matchlabel, sizeof(matchlabel) - 1);
+apps/system/readline/readline_common.c:1053:      RL_WRITE(vtbl, search, searchlen);
+apps/system/readline/readline_common.c:1056:  RL_PUTC(vtbl, '\'');
+apps/system/readline/readline_common.c:1057:  RL_PUTC(vtbl, ':');
+apps/system/readline/readline_common.c:1058:  RL_PUTC(vtbl, ' ');
+apps/system/readline/readline_common.c:1062:      RL_WRITE(vtbl, buf, nch);
+apps/system/readline/readline_common.c:1268:  RL_WRITE(vtbl, g_erasetoeol, sizeof(g_erasetoeol));
+apps/system/readline/readline_common.c:1292:      int ch = RL_GETC(vtbl);
+apps/system/readline/readline_common.c:1613:                  RL_PUTC(vtbl, '\r');
+apps/system/readline/readline_common.c:1614:                  RL_WRITE(vtbl, g_erasetoeol, sizeof(g_erasetoeol));
+apps/system/readline/readline_common.c:1621:                          RL_PUTC(vtbl, g_readline_prompt[k]);
+apps/system/readline/readline_common.c:1648:                          RL_PUTC(vtbl, g_cmdhist.buf[idx][i]);
+apps/system/readline/readline_common.c:1706:                  RL_WRITE(vtbl, g_curleft, sizeof(g_curleft));
+apps/system/readline/readline_common.c:1714:                  RL_WRITE(vtbl, g_curright, sizeof(g_curright));
+apps/system/readline/readline_common.c:1790:              RL_PUTC(vtbl, ASCII_BS);
+apps/system/readline/readline_common.c:1800:              RL_PUTC(vtbl, ASCII_BS);
+apps/system/readline/readline_common.c:1801:              RL_WRITE(vtbl, g_erasetoeol, sizeof(g_erasetoeol));
+apps/system/readline/readline_common.c:1847:              RL_WRITE(vtbl, g_curleft, sizeof(g_curleft));
+apps/system/readline/readline_common.c:1869:              RL_WRITE(vtbl, g_curright, sizeof(g_curright));
+apps/system/readline/readline_common.c:1877:              RL_WRITE(vtbl, g_curright, sizeof(g_curright));
+apps/system/readline/readline_common.c:1884:          RL_WRITE(vtbl, g_erasetoeol, sizeof(g_erasetoeol));
+apps/system/readline/readline_fd.c:172:   * Ctrl+A, Ctrl+U, Ctrl+Left/Right, ...) call RL_WRITE(vtbl, buf, nch)
+apps/system/readline/readline.h:38:#define RL_GETC(v)      ((v)->rl_getc(v))
+apps/system/readline/readline.h:41:#  define RL_PUTC(v,ch)   ((v)->rl_putc(v,ch))
+apps/system/readline/readline.h:42:#  define RL_WRITE(v,b,s) ((v)->rl_write(v,b,s))
+=== apps/system/readline/std_readline.c ===
+cat: apps/system/readline/std_readline.c: No such file or directory
+=== apps/system/readline/readline.c ===
+/****************************************************************************
+ * apps/system/readline/readline.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.  The
+ * ASF licenses this file to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance with the
+ * License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
+ * License for the specific language governing permissions and limitations
+ * under the License.
+ *
+ ****************************************************************************/
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <nuttx/config.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#include "system/readline.h"
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: readline
+ *
+ *   readline will read a line from the terminal and return it, using
+ *   prompt as a prompt.  If prompt is NULL or the empty string, no prompt
+ *   is issued.  The line returned is allocated with malloc(3);
+ *   the caller must free it when finished.  The line re‐turned has the
+ *   final newline removed, so only the text of the line remains.
+ *
+ ****************************************************************************/
+
+FAR char *readline(FAR const char *prompt)
+{
+  FAR char *line = malloc(LINE_MAX);
+
+  if (line != NULL)
+    {
+#ifdef CONFIG_READLINE_TABCOMPLETION
+      FAR const char *orig = readline_prompt(prompt);
+#endif
+      if (readline_fd(line, LINE_MAX,
+                      STDIN_FILENO, STDOUT_FILENO) == 0)
+        {
+          free(line);
+          line = NULL;
+        }
+
+#ifdef CONFIG_READLINE_TABCOMPLETION
+      readline_prompt(orig);
+#endif
+    }
+
+  return line;
+}
+=== apps/graphics/nxwm/src/cnxterm.cxx ===
+/********************************************************************************************
+ * apps/graphics/nxwm/src/cnxterm.cxx
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.  The
+ * ASF licenses this file to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance with the
+ * License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
+ * License for the specific language governing permissions and limitations
+ * under the License.
+ *
+ ********************************************************************************************/
+
+/********************************************************************************************
+ * Included Files
+ ********************************************************************************************/
+
+#include <nuttx/config.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+
+#include <sys/boardctl.h>
+#include <fcntl.h>
+#include <semaphore.h>
+#include <sched.h>
+#include <assert.h>
+#include <nuttx/debug.h>
+#include <unistd.h>
+
+#include "nshlib/nshlib.h"
+
+#include "graphics/nxwidgets/cwidgetcontrol.hxx"
+
+#include "graphics/nxwm/nxwmconfig.hxx"
+#include "graphics/nxglyphs.hxx"
+#include "graphics/nxwm/cnxterm.hxx"
+
+/********************************************************************************************
+ * Pre-Processor Definitions
+ ********************************************************************************************/
+/* Configuration ****************************************************************************/
+
+#ifdef CONFIG_NSH_USBKBD
+#  warning You probably do not really want CONFIG_NSH_USBKBD, try CONFIG_NXWM_KEYBOARD_USBHOST
+#endif
+
+/********************************************************************************************
+ * Private Types
+ ********************************************************************************************/
+
+namespace NxWM
+{
+  /**
+   * This structure is used to pass start up parameters to the NxTerm task and to assure the
+   * the NxTerm is successfully started.
+   */
+
+  struct SNxTerm
+  {
+    FAR void              *console; /**< The console 'this' pointer use with on_exit() */
+    sem_t                  exclSem; /**< Sem that gives exclusive access to this structure */
+    sem_t                  waitSem; /**< Sem that posted when the task is initialized */
+    NXTKWINDOW             hwnd;    /**< Window handle */
+    NXTERM                 nxterm;  /**< NxTerm handle */
+    int                    minor;   /**< Next device minor number */
+    struct nxterm_window_s wndo;    /**< Describes the NxTerm window */
+    bool                   result;  /**< True if successfully initialized */
+  };
+
+/********************************************************************************************
+ * Private Data
+ ********************************************************************************************/
+
+  /**
+   * This global data structure is used to pass start parameters to NxTerm task and to
+   * assure that the NxTerm is successfully started.
+   */
+
+  static struct SNxTerm g_nxtermvars;
+}
+
+/********************************************************************************************
+ * Private Functions
+ ********************************************************************************************/
+
+/********************************************************************************************
+ * CNxTerm Method Implementations
+ ********************************************************************************************/
+
+using namespace NxWM;
+
+/**
+ * CNxTerm constructor
+ *
+ * @param window.  The application window
+ */
+
+CNxTerm::CNxTerm(CTaskbar *taskbar, CApplicationWindow *window)
+{
+  // Save the constructor data
+
+  m_taskbar = taskbar;
+  m_window  = window;
+
+  // The NxTerm is not running
+
+  m_pid    = -1;
+  m_nxterm = 0;
+
+  // Add our personalized window label
+
+  NXWidgets::CNxString myName = getName();
+  window->setWindowLabel(myName);
+
+  // Add our callbacks with the application window
+
+  window->registerCallbacks(static_cast<IApplicationCallback *>(this));
+}
+
+/**
+ * CNxTerm destructor
+ *
+ * @param window.  The application window
+ */
+
+CNxTerm::~CNxTerm(void)
+{
+  // There would be a problem if we were stopped with the NxTerm task
+  // running... that should never happen but we'll check anyway:
+
+  stop();
+
+  // Although we didn't create it, we are responsible for deleting the
+  // application window
+
+  delete m_window;
+}
+
+/**
+ * Each implementation of IApplication must provide a method to recover
+ * the contained CApplicationWindow instance.
+ */
+
+IApplicationWindow *CNxTerm::getWindow(void) const
+{
+  return static_cast<IApplicationWindow*>(m_window);
+}
+
+/**
+ * Get the icon associated with the application
+ *
+ * @return An instance if IBitmap that may be used to rend the
+ *   application's icon.  This is an new IBitmap instance that must
+ *   be deleted by the caller when it is no long needed.
+ */
+
+NXWidgets::IBitmap *CNxTerm::getIcon(void)
+{
+  NXWidgets::CRlePaletteBitmap *bitmap =
+    new NXWidgets::CRlePaletteBitmap(&CONFIG_NXWM_NXTERM_ICON);
+
+  return bitmap;
+}
+
+/**
+ * Get the name string associated with the application
+ *
+ * @return A copy if CNxString that contains the name of the application.
+ */
+
+NXWidgets::CNxString CNxTerm::getName(void)
+{
+  return NXWidgets::CNxString("NuttShell");
+}
+
+/**
+ * Start the application (perhaps in the minimized state).
+ *
+ * @return True if the application was successfully started.
+ */
+
+bool CNxTerm::run(void)
+{
+  // Some sanity checking
+
+  if (m_pid >= 0 || m_nxterm != 0)
+    {
+      gerr("ERROR: All ready running or connected\n");
+      return false;
+    }
+
+  // Get exclusive access to the global data structure
+
+  if (sem_wait(&g_nxtermvars.exclSem) != 0)
+    {
+      // This might fail if a signal is received while we are waiting.
+
+      gerr("ERROR: Failed to get semaphore\n");
+      return false;
+    }
+
+  // Recover the NXTK window instance contained in the application window
+
+  NXWidgets::INxWindow *window = m_window->getWindow();
+
+  // Get the widget control associated with the NXTK window
+
+  NXWidgets::CWidgetControl *control =  window->getWidgetControl();
+
+  // Get the window handle from the widget control
+
+  g_nxtermvars.hwnd = control->getWindowHandle();
+
+  // Describe the NxTerm
+
+  g_nxtermvars.wndo.wcolor[0] = CONFIG_NXWM_NXTERM_WCOLOR;
+  g_nxtermvars.wndo.fcolor[0] = CONFIG_NXWM_NXTERM_FONTCOLOR;
+  g_nxtermvars.wndo.fontid    = CONFIG_NXWM_NXTERM_FONTID;
+
+  // Remember the device minor number (before it is incremented)
+
+  m_minor                     = g_nxtermvars.minor;
+
+  // Get the size of the window
+
+  window->getSize(&g_nxtermvars.wndo.wsize);
+
+  // Start the NxTerm task
+
+  g_nxtermvars.console = (FAR void *)this;
+  g_nxtermvars.result  = false;
+  g_nxtermvars.nxterm   = 0;
+
+  sched_lock();
+  m_pid = task_create("NxTerm", CONFIG_NXWM_NXTERM_PRIO,
+                      CONFIG_NXWM_NXTERM_STACKSIZE, nxterm,
+                      (FAR char * const *)0);
+
+  // Did we successfully start the NxTerm task?
+
+  bool result = true;
+  if (m_pid < 0)
+    {
+      gerr("ERROR: Failed to create the NxTerm task\n");
+      result = false;
+    }
+  else
+    {
+      // Wait for up to two seconds for the task to initialize
+
+      struct timespec abstime;
+      clock_gettime(CLOCK_REALTIME, &abstime);
+      abstime.tv_sec += 2;
+
+      int ret = sem_timedwait(&g_nxtermvars.waitSem, &abstime);
+      sched_unlock();
+
+      if (ret == OK && g_nxtermvars.result)
+        {
+          // Re-direct NX keyboard input to the new NxTerm driver
+
+          DEBUGASSERT(g_nxtermvars.nxterm != 0);
+#ifdef CONFIG_NXTERM_NXKBDIN
+          window->redirectNxTerm(g_nxtermvars.nxterm);
+#endif
+          // Save the handle to use in the stop method
+
+          m_nxterm = g_nxtermvars.nxterm;
+        }
+      else
+        {
+          // sem_timedwait failed OR the NxTerm task reported a
+          // failure.  Stop the application
+
+          gerr("ERROR: Failed start the NxTerm task\n");
+          stop();
+          result = false;
+        }
+    }
+
+  sem_post(&g_nxtermvars.exclSem);
+  return result;
+}
+
+/**
+ * Stop the application.
+ */
+
+void CNxTerm::stop(void)
+{
+  // Delete the NxTerm task if it is still running (this could strand
+  // resources). If we get here due to CTaskbar::stopApplication() processing
+  // initialed by CNxTerm::exitHandler, then do *not* delete the task (it
+  // is already being deleted).
+
+  if (m_pid >= 0)
+    {
+      // Calling task_delete() will also invoke the on_exit() handler.  We se
+      // m_pid = -1 before calling task_delete() to let the on_exit() handler,
+      // CNxTerm::exitHandler(), know that it should not do anything
+
+      pid_t pid = m_pid;
+      m_pid = -1;
+
+      // Then delete the NSH task, possibly stranding resources
+
+      task_delete(pid);
+    }
+
+  // Destroy the NX console device
+
+  if (m_nxterm)
+    {
+      // Re-store NX keyboard input routing
+
+#ifdef CONFIG_NXTERM_NXKBDIN
+      NXWidgets::INxWindow *window = m_window->getWindow();
+      window->redirectNxTerm((NXTERM)0);
+#endif
+
+      // Unlink the NxTerm driver
+      // Construct the driver name using this minor number
+
+      char devname[32];
+      snprintf(devname, sizeof(devname), "/dev/nxterm%d", m_minor);
+
+      unlink(devname);
+      m_nxterm = 0;
+    }
+}
+
+/**
+ * Destroy the application and free all of its resources.  This method
+ * will initiate blocking of messages from the NX server.  The server
+ * will flush the window message queue and reply with the blocked
+ * message.  When the block message is received by CWindowMessenger,
+ * it will send the destroy message to the start window task which
+ * will, finally, safely delete the application.
+ */
+
+void CNxTerm::destroy(void)
+{
+  // Block any further window messages
+
+  m_window->block(this);
+
+  // Make sure that the application is stopped
+
+  stop();
+}
+
+/**
+ * The application window is hidden (either it is minimized or it is
+ * maximized, but not at the top of the hierarchy
+ */
+
+void CNxTerm::hide(void)
+{
+  // Disable drawing and events
+}
+
+/**
+ * Redraw the entire window.  The application has been maximized or
+ * otherwise moved to the top of the hierarchy.  This method is call from
+ * CTaskbar when the application window must be displayed
+ */
+
+void CNxTerm::redraw(void)
+{
+  // Recover the NXTK window instance contained in the application window
+
+  NXWidgets::INxWindow *window = m_window->getWindow();
+
+  // Get the size of the window
+
+  struct nxgl_size_s windowSize;
+  window->getSize(&windowSize);
+
+  // Redraw the entire NxTerm window
+
+  struct boardioc_nxterm_ioctl_s iocargs;
+  struct nxtermioc_redraw_s redraw;
+
+  redraw.handle     = m_nxterm;
+  redraw.rect.pt1.x = 0;
+  redraw.rect.pt1.y = 0;
+  redraw.rect.pt2.x = windowSize.w - 1;
+  redraw.rect.pt2.y = windowSize.h - 1;
+  redraw.more       = false;
+
+  iocargs.cmd       = NXTERMIOC_NXTERM_REDRAW;
+  iocargs.arg       = (uintptr_t)&redraw;
+
+  boardctl(BOARDIOC_NXTERM_IOCTL, (uintptr_t)&iocargs);
+}
+
+void CNxTerm::resize(void)
+{
+  if (m_nxterm)
+    {
+      NXWidgets::INxWindow *window = m_window->getWindow();
+      struct nxgl_size_s windowSize;
+      if (window->getSize(&windowSize))
+        {
+          struct boardioc_nxterm_ioctl_s iocargs;
+          struct nxtermioc_resize_s resize;
+
+          resize.handle = m_nxterm;
+          resize.size   = windowSize;
+
+          iocargs.cmd   = NXTERMIOC_NXTERM_RESIZE;
+          iocargs.arg   = (uintptr_t)&resize;
+
+          boardctl(BOARDIOC_NXTERM_IOCTL, (uintptr_t)&iocargs);
+        }
+    }
+}
+
+/**
+ * Report of this is a "normal" window or a full screen window.  The
+ * primary purpose of this method is so that window manager will know
+ * whether or not it show draw the task bar.
+ *
+ * @return True if this is a full screen window.
+ */
+
+bool CNxTerm::isFullScreen(void) const
+{
+  return m_window->isFullScreen();
+}
+
+/**
+ * This is the NxTerm task.  This function first redirects output to the
+ * console window then calls to start the NSH logic.
+ */
+
+int CNxTerm::nxterm(int argc, char *argv[])
+{
+  // To stop compiler complaining about "jump to label crosses initialization
+  // of 'int fd'
+
+  int fd = -1;
+  int ret = OK;
+
+  // Set up an on_exit() event that will be called when this task exits
+
+  if (on_exit(exitHandler, g_nxtermvars.console) != 0)
+    {
+      gerr("ERROR: on_exit failed\n");
+      goto errout;
+    }
+
+  // Use the window handle to create the NX console
+
+  struct boardioc_nxterm_create_s nxcreate;
+
+  nxcreate.nxterm              = (FAR void *)0;
+  nxcreate.hwnd                = g_nxtermvars.hwnd;
+  nxcreate.wndo                = g_nxtermvars.wndo;
+  nxcreate.type                = BOARDIOC_XTERM_FRAMED;
+  nxcreate.minor               = g_nxtermvars.minor;
+
+  ret = boardctl(BOARDIOC_NXTERM, (uintptr_t)&nxcreate);
+  if (ret < 0)
+    {
+      gerr("ERROR: boardctl(BOARDIOC_NXTERM) failed: %d\n", errno);
+      goto errout;
+    }
+
+  g_nxtermvars.nxterm = nxcreate.nxterm;
+  DEBUGASSERT(g_nxtermvars.nxterm != NULL);
+
+  // Construct the driver name using this minor number
+
+  char devname[32];
+  snprintf(devname, sizeof(devname), "/dev/nxterm%d", g_nxtermvars.minor);
+
+  // Increment the minor number while it is protect by the semaphore
+
+  g_nxtermvars.minor++;
+
+  // Open the NxTerm driver
+
+#ifdef CONFIG_NXTERM_NXKBDIN
+  fd = open(devname, O_RDWR);
+#else
+  fd = open(devname, O_WRONLY);
+#endif
+  if (fd < 0)
+    {
+      gerr("ERROR: Failed open the console device\n");
+      unlink(devname);
+      goto errout;
+    }
+
+  // Now re-direct stdout and stderr so that they use the NX console driver.
+  // Notes: (1) stdin is retained (file descriptor 0, probably the the serial
+  // console).  (2) Don't bother trying to put debug instrumentation in the
+  // following because it will end up in the NxTerm window.
+
+  std::fflush(stdout);
+  std::fflush(stderr);
+
+#ifdef CONFIG_NXTERM_NXKBDIN
+  dup2(fd, 0);
+#endif
+  dup2(fd, 1);
+  dup2(fd, 2);
+
+  // And we can close our original driver file descriptor
+
+  if (fd > 2)
+    {
+      ::close(fd);
+    }
+
+  // Inform the parent thread that we successfully initialized
+
+  g_nxtermvars.result = true;
+  sem_post(&g_nxtermvars.waitSem);
+
+  // Run the NSH console
+
+#ifdef CONFIG_NSH_CONSOLE
+  nsh_consolemain(argc, argv);
+#endif
+
+  // We get here if the NSH console should exits.  nsh_consolemain() ALWAYS
+  // exits by calling nsh_exit() (which is a pointer to nsh_consoleexit())
+  // which, in turn, calls exit()
+
+  return EXIT_SUCCESS;
+
+errout:
+  g_nxtermvars.nxterm = 0;
+  g_nxtermvars.result = false;
+  sem_post(&g_nxtermvars.waitSem);
+  return EXIT_FAILURE;
+}
+
+/**
+ * This is the NxTerm task exit handler.  It registered with on_exit()
+ * and called automatically when the nxterm task exits.
+ */
+
+void CNxTerm::exitHandler(int code, FAR void *arg)
+{
+  CNxTerm *This = (CNxTerm *)arg;
+
+  // If we got here because of the task_delete() call in CNxTerm::stop(),
+  // then m_pid will be set to -1 to let us know that we do not need to do
+  // anything
+
+  if (This->m_pid >= 0)
+    {
+      // Set m_pid to -1 to prevent calling detlete_task() in CNxTerm::stop().
+      // CNxTerm::stop() is called by the processing initiated by the following
+      // call to CTaskbar::stopApplication()
+
+      This->m_pid = -1;
+
+      // Remove the NxTerm application from the taskbar
+
+      This->m_taskbar->stopApplication(This);
+    }
+}
+
+/**
+ * Called when the window minimize button is pressed.
+ */
+
+void CNxTerm::minimize(void)
+{
+  m_taskbar->minimizeApplication(static_cast<IApplication*>(this));
+}
+
+/**
+ * Called when the window close button is pressed.
+ */
+
+void CNxTerm::close(void)
+{
+  m_taskbar->stopApplication(static_cast<IApplication*>(this));
+}
+
+/**
+ * CNxTermFactory Constructor
+ *
+ * @param taskbar.  The taskbar instance used to terminate the console
+ */
+
+CNxTermFactory::CNxTermFactory(CTaskbar *taskbar)
+{
+  m_taskbar = taskbar;
+}
+
+/**
+ * Create a new instance of an CNxTerm (as IApplication).
+ */
+
+IApplication *CNxTermFactory::create(void)
+{
+  // Call CTaskBar::openFullScreenWindow to create a full screen window for
+  // the NxTerm application
+
+  CApplicationWindow *window = m_taskbar->openApplicationWindow();
+  if (!window)
+    {
+      gerr("ERROR: Failed to create CApplicationWindow\n");
+      return (IApplication *)0;
+    }
+
+  // Open the window (it is hot in here)
+
+  if (!window->open())
+    {
+      gerr("ERROR: Failed to open CApplicationWindow\n");
+      delete window;
+      return (IApplication *)0;
+    }
+
+  // Instantiate the application, providing the window to the application's
+  // constructor
+
+  CNxTerm *nxterm = new CNxTerm(m_taskbar, window);
+  if (!nxterm)
+    {
+      gerr("ERROR: Failed to instantiate CNxTerm\n");
+      delete window;
+      return (IApplication *)0;
+    }
+
+  return static_cast<IApplication*>(nxterm);
+}
+
+/**
+ * Get the icon associated with the application
+ *
+ * @return An instance if IBitmap that may be used to rend the
+ *   application's icon.  This is an new IBitmap instance that must
+ *   be deleted by the caller when it is no long needed.
+ */
+
+NXWidgets::IBitmap *CNxTermFactory::getIcon(void)
+{
+  NXWidgets::CRlePaletteBitmap *bitmap =
+    new NXWidgets::CRlePaletteBitmap(&CONFIG_NXWM_NXTERM_ICON);
+
+  return bitmap;
+}
+
+/**
+ * One time NSH initialization. This function must be called exactly
+ * once during the boot-up sequence to initialize the NSH library.
+ *
+ * @return True on successful initialization
+ */
+
+bool NxWM::nshlibInitialize(void)
+{
+  // Initialize the global data structure
+
+  sem_init(&g_nxtermvars.exclSem, 0, 1);
+  sem_init(&g_nxtermvars.waitSem, 0, 0);
+
+  // Initialize the NSH library
+
+  nsh_initialize();
+  return true;
+}
+=== nuttx/graphics/nxterm files ===
+CMakeLists.txt
+Make.defs
+nx_register.c
+nxterm_clear.c
+nxterm_driver.c
+nxterm_font.c
+nxterm.h
+nxterm_kbdin.c
+nxterm_putc.c
+nxterm_redraw.c
+nxterm_register.c
+nxterm_resize.c
+nxterm_scroll.c
+nxterm_unregister.c
+nxterm_vt100.c
+nxtk_register.c
+nxtool_register.c
+=== nuttx/graphics/nxterm/nxterm_driver.c ===
+/****************************************************************************
+ * graphics/nxterm/nxterm_driver.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.  The
+ * ASF licenses this file to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance with the
+ * License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
+ * License for the specific language governing permissions and limitations
+ * under the License.
+ *
+ ****************************************************************************/
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <nuttx/config.h>
+
+#include <sys/types.h>
+#include <stdbool.h>
+#include <string.h>
+#include <fcntl.h>
+#include <assert.h>
+#include <errno.h>
+#include <nuttx/debug.h>
+
+#include <nuttx/fs/fs.h>
+
+#include "nxterm.h"
+
+/****************************************************************************
+ * Private Function Prototypes
+ ****************************************************************************/
+
+static int     nxterm_open(FAR struct file *filep);
+static int     nxterm_close(FAR struct file *filep);
+static ssize_t nxterm_write(FAR struct file *filep, FAR const char *buffer,
+                            size_t buflen);
+static int     nxterm_ioctl(FAR struct file *filep, int cmd,
+                            unsigned long arg);
+#ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
+static int     nxterm_unlink(FAR struct inode *inode);
+#endif
+
+/****************************************************************************
+ * Public Data
+ ****************************************************************************/
+
+/* This is the common NX driver file operations */
+
+#ifdef CONFIG_NXTERM_NXKBDIN
+
+const struct file_operations g_nxterm_drvrops =
+{
+  nxterm_open,    /* open */
+  nxterm_close,   /* close */
+  nxterm_read,    /* read */
+  nxterm_write,   /* write */
+  NULL,           /* seek */
+  nxterm_ioctl,   /* ioctl */
+  NULL,           /* mmap */
+  NULL,           /* truncate */
+  nxterm_poll,    /* poll */
+  NULL,           /* readv */
+  NULL            /* writev */
+#ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
+  , nxterm_unlink /* unlink */
+#endif
+};
+
+#else /* CONFIG_NXTERM_NXKBDIN */
+
+const struct file_operations g_nxterm_drvrops =
+{
+  nxterm_open,    /* open */
+  nxterm_close,   /* close */
+  NULL,           /* read */
+  nxterm_write,   /* write */
+  NULL,           /* seek */
+  nxterm_ioctl,   /* ioctl */
+  NULL,           /* mmap */
+  NULL,           /* truncate */
+  NULL,           /* poll */
+  NULL,           /* readv */
+  NULL            /* writev */
+#ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
+  , nxterm_unlink /* unlink */
+#endif
+};
+
+#endif /* CONFIG_NXTERM_NXKBDIN */
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: nxterm_open
+ ****************************************************************************/
+
+static int nxterm_open(FAR struct file *filep)
+{
+  FAR struct inode         *inode = filep->f_inode;
+  FAR struct nxterm_state_s *priv = inode->i_private;
+
+  /* Get the driver structure from the inode */
+
+  inode = filep->f_inode;
+  priv  = inode->i_private;
+  DEBUGASSERT(priv);
+
+  /* Verify that the driver is opened for write-only access */
+
+#ifndef CONFIG_NXTERM_NXKBDIN
+  if ((filep->f_oflags & O_ACCMODE) != O_WRONLY)
+    {
+      gerr("ERROR: Attempted open with read access\n");
+      return -EACCES;
+    }
+#endif
+
+#ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
+  /* Increment the count of open file reference */
+
+  DEBUGASSERT(priv->orefs != UINT8_MAX);
+  priv->orefs++;
+#endif
+
+  /* Assign the driver structure to the file */
+
+  filep->f_priv = priv;
+  return OK;
+}
+
+/****************************************************************************
+ * Name: nxterm_close
+ ****************************************************************************/
+
+static int nxterm_close(FAR struct file *filep)
+{
+#ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
+  FAR struct nxterm_state_s *priv;
+  int ret;
+
+  /* Recover our private state structure */
+
+  DEBUGASSERT(filep->f_priv != NULL);
+  priv = (FAR struct nxterm_state_s *)filep->f_priv;
+
+  /* Get exclusive access */
+
+  ret = nxmutex_lock(&priv->lock);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  /* Has the driver been unlinked?  Was this the last open references to the
+   * terminal driver?
+   */
+
+  DEBUGASSERT(priv->orefs > 0);
+  if (priv->unlinked && priv->orefs <= 1)
+    {
+      /* Yes.. Unregister the terminal device */
+
+      nxmutex_unlock(&priv->lock);
+      nxterm_unregister(priv);
+      return OK;
+    }
+  else
+    {
+      /* No.. Just decrement the count of open file references */
+
+      priv->orefs--;
+    }
+
+  nxmutex_unlock(&priv->lock);
+#endif
+
+  return OK;
+}
+
+/****************************************************************************
+ * Name: nxterm_write
+ ****************************************************************************/
+
+static ssize_t nxterm_write(FAR struct file *filep, FAR const char *buffer,
+                           size_t buflen)
+{
+  FAR struct nxterm_state_s *priv;
+  enum nxterm_vt100state_e state;
+  ssize_t remaining;
+  char ch;
+  int ret;
+
+  /* Recover our private state structure */
+
+  DEBUGASSERT(filep->f_priv != NULL);
+  priv = (FAR struct nxterm_state_s *)filep->f_priv;
+
+  /* Get exclusive access */
+
+  ret = nxmutex_lock(&priv->lock);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  /* Hide the cursor while we update the display */
+
+  nxterm_hidecursor(priv);
+
+  /* Loop writing each character to the display */
+
+  for (remaining = (ssize_t)buflen; remaining > 0; remaining--)
+    {
+      /* Get the next character from the user buffer */
+
+      ch = *buffer++;
+
+      /* Check if this character is part of a VT100 escape sequence */
+
+      do
+        {
+          /* Is the character part of a VT100 escape sequence? */
+
+          state = nxterm_vt100(priv, ch);
+          switch (state)
+            {
+              /* Character is not part of a VT100 escape sequence (and no
+               * characters are buffer.
+               */
+
+              default:
+              case VT100_NOT_CONSUMED:
+                {
+                  /* We can output the character to the window */
+
+                  nxterm_putc(priv, (uint8_t)ch);
+                }
+              break;
+
+            /* The full VT100 escape sequence was processed (and the new
+             * character was consumed)
+             */
+
+            case VT100_PROCESSED:
+
+            /* Character was consumed as part of the VT100 escape processing
+             * (but the escape sequence is still incomplete.
+             */
+
+            case VT100_CONSUMED:
+              {
+                /* Do nothing... the VT100 logic owns the character */
+              }
+              break;
+
+            /* Invalid/unsupported character in escape sequence */
+
+            case VT100_ABORT:
+              {
+                int i;
+
+                /* Add the first unhandled character to the window */
+
+                nxterm_putc(priv, (uint8_t)priv->seq[0]);
+
+                /* Move all buffer characters down one */
+
+                for (i = 1; i < priv->nseq; i++)
+                  {
+                    priv->seq[i - 1] = priv->seq[i];
+                  }
+
+                priv->nseq--;
+
+                /* Then loop again and check if what remains is part of a
+                 * VT100 escape sequence.  We could speed this up by
+                 * checking if priv->seq[0] == ASCII_ESC.
+                 */
+              }
+              break;
+            }
+        }
+      while (state == VT100_ABORT);
+    }
+
+  /* Show the cursor at its new position */
+
+  nxterm_showcursor(priv);
+  nxmutex_unlock(&priv->lock);
+  return (ssize_t)buflen;
+}
+
+/****************************************************************************
+ * Name: nxterm_ioctl
+ ****************************************************************************/
+
+static int nxterm_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+{
+  /* NOTE:  We don't need driver context here because the NXTERM handle
+   * provided within each of the NXTERM IOCTL command data.  Mutual
+   * exclusion is similar managed by the IOCTL command handler.
+   *
+   * This permits the IOCTL to be called in abnormal context (such as
+   * from boardctl())
+   */
+
+  return nxterm_ioctl_tap(cmd, arg);
+}
+
+/****************************************************************************
+ * Name: nxterm_unlink
+ ****************************************************************************/
+
+#ifndef CONFIG_DISABLE_PSEUDOFS_OPERATIONS
+static int nxterm_unlink(FAR struct inode *inode)
+{
+  FAR struct nxterm_state_s *priv;
+  int ret;
+
+  DEBUGASSERT(inode->i_private != NULL);
+  priv = inode->i_private;
+
+  /* Get exclusive access */
+
+  ret = nxmutex_lock(&priv->lock);
+  if (ret < 0)
+    {
+      return ret;
+    }
+
+  /* Are there open references to the terminal driver? */
+
+  if (priv->orefs > 0)
+    {
+      /* Yes.. Just mark the driver unlinked.  Resources will be cleaned up
+       * when the final reference is close.
+       */
+
+      priv->unlinked = true;
+    }
+  else
+    {
+      /* No.. Unregister the terminal device now */
+
+      nxmutex_unlock(&priv->lock);
+      nxterm_unregister(priv);
+      return OK;
+    }
+
+  nxmutex_unlock(&priv->lock);
+  return OK;
+}
+#endif
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: nxterm_ioctl_tap
+ *
+ * Description:
+ *   Execute an NXTERM IOCTL command from an external caller.
+ *
+ * NOTE:  We don't need driver context here because the NXTERM handle
+ * provided within each of the NXTERM IOCTL command data.  Mutual
+ * exclusion is similar managed by the IOCTL command handler.
+ *
+ * This permits the IOCTL to be called in abnormal context (such as
+ * from boardctl())
+ *
+ ****************************************************************************/
+
+int nxterm_ioctl_tap(int cmd, uintptr_t arg)
+{
+  int ret;
+
+  switch (cmd)
+    {
+      /* CMD:           NXTERMIOC_NXTERM_REDRAW
+       * DESCRIPTION:   Re-draw a portion of the NX console.  This function
+       *                should be called from the appropriate window callback
+       *                logic.
+       * ARG:           A reference readable instance of struct
+       *                nxtermioc_redraw_s
+       * CONFIGURATION: CONFIG_NXTERM
+       */
+
+       case NXTERMIOC_NXTERM_REDRAW:
+         {
+           FAR struct nxtermioc_redraw_s *redraw =
+             (FAR struct nxtermioc_redraw_s *)((uintptr_t)arg);
+
+           nxterm_redraw(redraw->handle, &redraw->rect, redraw->more);
+           ret = OK;
+         }
+         break;
+
+      /* CMD:           NXTERMIOC_NXTERM_KBDIN
+       * DESCRIPTION:   Provide NxTerm keyboard input to NX.
+       * ARG:           A reference readable instance of struct
+       *                nxtermioc_kbdin_s
+       * CONFIGURATION: CONFIG_NXTERM_NXKBDIN
+       */
+
+       case NXTERMIOC_NXTERM_KBDIN:
+         {
+#ifdef CONFIG_NXTERM_NXKBDIN
+           FAR struct nxtermioc_kbdin_s *kbdin =
+             (FAR struct nxtermioc_kbdin_s *)((uintptr_t)arg);
+
+           nxterm_kbdin(kbdin->handle, kbdin->buffer, kbdin->buflen);
+           ret = OK;
+#else
+           ret = -ENOSYS;
+#endif
+         }
+         break;
+
+      /* CMD:           NXTERMIOC_NXTERM_RESIZE
+       * DESCRIPTION:   Inform NxTerm keyboard the size of the window has
+       *                changed
+       * ARG:           A reference readable instance of struct
+       *                nxtermioc_resize_s
+       * CONFIGURATION: CONFIG_NXTERM
+       */
+
+       case NXTERMIOC_NXTERM_RESIZE:
+         {
+           FAR struct nxtermioc_resize_s *resize =
+             (FAR struct nxtermioc_resize_s *)((uintptr_t)arg);
+
+           ret = nxterm_resize(resize->handle, &resize->size);
+         }
+         break;
+
+      default:
+        ret = -ENOTTY;
+        break;
+    }
+
+  return ret;
+}
+=== nuttx/graphics/nxterm/nxterm_putc.c ===
+/****************************************************************************
+ * graphics/nxterm/nxterm_putc.c
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.  The
+ * ASF licenses this file to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance with the
+ * License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
+ * License for the specific language governing permissions and limitations
+ * under the License.
+ *
+ ****************************************************************************/
+
+/****************************************************************************
+ * Included Files
+ ****************************************************************************/
+
+#include <nuttx/config.h>
+
+#include <nuttx/ascii.h>
+
+#include "nxterm.h"
+
+/****************************************************************************
+ * Private Functions
+ ****************************************************************************/
+
+/****************************************************************************
+ * Public Functions
+ ****************************************************************************/
+
+/****************************************************************************
+ * Name: nxterm_putc
+ *
+ * Description:
+ *   Render the specified character at the current display position.
+ *
+ ****************************************************************************/
+
+void nxterm_putc(FAR struct nxterm_state_s *priv, uint8_t ch)
+{
+  FAR const struct nxterm_bitmap_s *bm;
+  int lineheight;
+
+  /* Handle carriage returns */
+
+  if (ch == '\r')
+    {
+      priv->fpos.x = priv->spwidth;
+      return;
+    }
+
+  /* Handle backspace (treating both BS and DEL as backspace) */
+
+  if (ch == ASCII_BS || ch == ASCII_DEL)
+    {
+      nxterm_backspace(priv);
+      return;
+    }
+
+  /* Will another character fit on this line? */
+
+  if (priv->fpos.x + priv->fwidth > priv->wndo.wsize.w)
+    {
+#ifndef CONFIG_NXTERM_NOWRAP
+      /* No.. move to the next line */
+
+      nxterm_newline(priv);
+
+      /* If we were about to output a newline character, then don't */
+
+      if (ch == '\n')
+        {
+          return;
+        }
+#else
+      /* No.. Ignore all further characters until a newline is encountered */
+
+      if (ch != '\n')
+        {
+          return;
+        }
+#endif
+    }
+
+  /* If it is a newline character, then just perform the logical newline
+   * operation.
+   */
+
+  if (ch == '\n')
+    {
+      nxterm_newline(priv);
+      return;
+    }
+
+  /* Check if we need to scroll up */
+
+  lineheight = (priv->fheight + CONFIG_NXTERM_LINESEPARATION);
+  while (priv->fpos.y >= priv->wndo.wsize.h - lineheight)
+    {
+      nxterm_scroll(priv, lineheight);
+    }
+
+  /* Find the glyph associated with the character and render it onto the
+   * display.
+   */
+
+  bm = nxterm_addchar(priv, ch);
+  if (bm)
+    {
+      nxterm_fillchar(priv, NULL, bm);
+    }
+}
+
+/****************************************************************************
+ * Name: nxterm_showcursor
+ *
+ * Description:
+ *   Render the cursor character at the current display position.
+ *
+ ****************************************************************************/
+
+void nxterm_showcursor(FAR struct nxterm_state_s *priv)
+{
+  int lineheight;
+
+  /* Will another character fit on this line? */
+
+  if (priv->fpos.x + priv->fwidth > priv->wndo.wsize.w)
+    {
+#ifndef CONFIG_NXTERM_NOWRAP
+      /* No.. move to the next line */
+
+      nxterm_newline(priv);
+#else
+      return;
+#endif
+    }
+
+  /* Check if we need to scroll up */
+
+  lineheight = (priv->fheight + CONFIG_NXTERM_LINESEPARATION);
+  while (priv->fpos.y >= priv->wndo.wsize.h - lineheight)
+    {
+      nxterm_scroll(priv, lineheight);
+    }
+
+  /* Render the cursor glyph onto the display. */
+
+  priv->cursor.pos.x = priv->fpos.x;
+  priv->cursor.pos.y = priv->fpos.y;
+  nxterm_fillchar(priv, NULL, &priv->cursor);
+}
+
+/****************************************************************************
+ * Name: nxterm_hidecursor
+ *
+ * Description:
+ *   Render the cursor cursor character from the display.
+ *
+ ****************************************************************************/
+
+void nxterm_hidecursor(FAR struct nxterm_state_s *priv)
+{
+  int i;
+
+  nxterm_hidechar(priv, &priv->cursor);
+
+  /* A cursor moved into an existing line is drawn on top of a saved glyph.
+   * Restore that glyph after erasing the cursor so command-line editing does
+   * not leave a hole in the displayed text.
+   */
+
+  for (i = priv->nchars - 1; i >= 0; i--)
+    {
+      if (priv->bm[i].pos.x == priv->cursor.pos.x &&
+          priv->bm[i].pos.y == priv->cursor.pos.y)
+        {
+          nxterm_fillchar(priv, NULL, &priv->bm[i]);
+          break;
+        }
+    }
+}

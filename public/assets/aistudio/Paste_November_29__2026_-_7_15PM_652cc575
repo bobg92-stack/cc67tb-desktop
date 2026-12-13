@@ -1,0 +1,713 @@
+(bg9211014🎃kali)-[~]
+└─$ cd /home/bg9211014/lpc1788_workspace && {
+  echo "=== cwidgetcontrol.cxx (440-525, 775-865) ==="
+  awk 'NR>=440&&NR<=525 || NR>=775&&NR<=865 {printf "%4d: %s\n", NR, $0}' apps/graphics/nxwidgets/src/cwidgetcontrol.cxx
+  echo "=== ctaskbar.cxx (240-465) ==="
+  awk 'NR>=240&&NR<=465 {printf "%4d: %s\n", NR, $0}' apps/graphics/nxwm/src/ctaskbar.cxx
+  echo "=== ctouchkeyboard.cxx (1-225) ==="
+  awk 'NR<=225 {printf "%4d: %s\n", NR, $0}' apps/graphics/nxwm/src/ctouchkeyboard.cxx
+  echo "=== Board.mk ETC_ROMFS / genromfs ==="
+  grep -n -C 12 'ETC_ROMFS\|genromfs' nuttx/boards/Board.mk apps/nshlib/Kconfig 2>/dev/null | head -n 70
+}
+=== cwidgetcontrol.cxx (440-525, 775-865) ===
+ 440: {
+ 441:   // Save the mouse X/Y position
+ 442:
+ 443:   m_xyinput.x = pos->x;
+ 444:   m_xyinput.y = pos->y;
+ 445:
+ 446:   // Update button press states.  Keep edge flags pending until pollEvents()
+ 447:   // consumes them.  NXWM polls from a work queue after this callback returns,
+ 448:   // so clearing the flags here can lose a press when the next sample arrives
+ 449:   // first.
+ 450:
+ 451:   if ((buttons & NX_MOUSE_LEFTBUTTON) != 0)
+ 452:     {
+ 453:       // Handle left button press events.  leftHeld means that the left mouse
+ 454:       // button was pressed on the previous sample as well.
+ 455:
+ 456:       if (m_xyinput.leftHeld)
+ 457:         {
+ 458:           m_xyinput.leftDrag = 1;
+ 459:         }
+ 460:       else
+ 461:         {
+ 462:           // New left button press
+ 463:
+ 464:           m_xyinput.leftPressed = 1;
+ 465:           m_xyinput.pressX      = pos->x;
+ 466:           m_xyinput.pressY      = pos->y;
+ 467:
+ 468:           clock_gettime(CLOCK_REALTIME, &m_xyinput.leftPressTime);
+ 469:
+ 470:           // Check for double click event
+ 471:
+ 472:           if (elapsedTime(&m_xyinput.leftReleaseTime) <= CONFIG_NXWIDGETS_DOUBLECLICK_TIME)
+ 473:             {
+ 474:               m_xyinput.doubleClick = 1;
+ 475:             }
+ 476:         }
+ 477:
+ 478:       m_xyinput.leftHeld = 1;
+ 479:     }
+ 480:   else
+ 481:     {
+ 482:       // Handle left button release events
+ 483:
+ 484:       if (m_xyinput.leftHeld)
+ 485:         {
+ 486:           // New left button release
+ 487:
+ 488:           m_xyinput.leftReleased  = 1;
+ 489:           m_xyinput.releaseX      = pos->x;
+ 490:           m_xyinput.releaseY      = pos->y;
+ 491:           clock_gettime(CLOCK_REALTIME, &m_xyinput.leftReleaseTime);
+ 492:         }
+ 493:
+ 494:       m_xyinput.leftHeld = 0;
+ 495:     }
+ 496:
+ 497: #if 0 // Center and right buttons not used
+ 498:   if ((buttons & NX_MOUSE_CENTERBUTTON) != 0)
+ 499:     {
+ 500:       // Handle center button press events.  centerHeld means that the center mouse
+ 501:       // button was pressed on the previous sample as well.
+ 502:
+ 503:       if (m_xyinput.centerHeld)
+ 504:         {
+ 505:           m_xyinput.centerDrag = 1;
+ 506:         }
+ 507:       else
+ 508:         {
+ 509:           // New center button press
+ 510:
+ 511:           m_xyinput.centerPressed = 1;
+ 512:         }
+ 513:
+ 514:       m_xyinput.centerHeld = 1;
+ 515:     }
+ 516:   else
+ 517:     {
+ 518:       // Handle center button release events
+ 519:
+ 520:       if (m_xyinput.centerHeld)
+ 521:         {
+ 522:           // New center button release
+ 523:
+ 524:           m_xyinput.centerReleased = 1;
+ 525:         }
+ 775:     }
+ 776:
+ 777:   m_deleteQueue.clear();
+ 778: }
+ 779:
+ 780: /**
+ 781:  * Process mouse/touchscreen events and send throughout the hierarchy.
+ 782:  *
+ 783:  * @param widget. Specific widget to poll.  Use NULL to run the
+ 784:  *    all widgets in the window.
+ 785:  * @return True means an interesting mouse event occurred
+ 786:  */
+ 787:
+ 788: bool CWidgetControl::pollMouseEvents(CNxWidget *widget)
+ 789: {
+ 790: #ifdef CONFIG_NX_XYINPUT
+ 791:   bool mouseEvent = false;  // Assume that no interesting mouse event occurred
+ 792:
+ 793:   // Handle pending input edges in order. A press and release may both be
+ 794:   // pending if the asynchronous event worker did not run between samples.
+ 795:
+ 796:   if (m_xyinput.leftPressed)
+ 797:     {
+ 798:       // Use the position where the press occurred, not the latest position
+ 799:       // which may already be the release position.
+ 800:
+ 801:       if (handleLeftClick(m_xyinput.pressX, m_xyinput.pressY, widget))
+ 802:          {
+ 803:            mouseEvent = true;
+ 804:          }
+ 805:     }
+ 806:
+ 807:   // Handle movement while the button is held.
+ 808:
+ 809:   if (m_xyinput.leftDrag && m_xyinput.leftHeld && m_clickedWidget != NULL)
+ 810:     {
+ 811:       m_clickedWidget->drag(m_xyinput.x, m_xyinput.y,
+ 812:                             m_xyinput.x - m_xyinput.lastX,
+ 813:                             m_xyinput.y - m_xyinput.lastY);
+ 814:       mouseEvent = true;
+ 815:     }
+ 816:
+ 817:   // Finally release the clicked widget at the actual release position.
+ 818:
+ 819:   if (m_xyinput.leftReleased && m_clickedWidget != NULL)
+ 820:     {
+ 821:       m_clickedWidget->release(m_xyinput.releaseX, m_xyinput.releaseY);
+ 822:       mouseEvent = true;
+ 823:     }
+ 824:
+ 825:   // Clear all press and release events once they have been processed
+ 826:
+ 827:   clearMouseEvents();
+ 828:
+ 829:   // Save the mouse position for the next poll
+ 830:
+ 831:   m_xyinput.lastX = m_xyinput.x;
+ 832:   m_xyinput.lastY = m_xyinput.y;
+ 833:   return mouseEvent;
+ 834: #else
+ 835:   return false;
+ 836: #endif
+ 837: }
+ 838:
+ 839: /**
+ 840:  * Process keypad events and send throughout the hierarchy.
+ 841:  *
+ 842:  * @return True means a keyboard event occurred
+ 843:  */
+ 844:
+ 845: bool CWidgetControl::pollKeyboardEvents(void)
+ 846: {
+ 847:   bool keyboardEvent = false;  // Assume no interesting keyboard events
+ 848:
+ 849:   // Keyboard presses with no focused widget is not an interesting
+ 850:   // event
+ 851:
+ 852:   if (m_focusedWidget != NULL)
+ 853:     {
+ 854:       // Forward each character to the widget with the focus
+ 855:
+ 856:       for (uint8_t i = 0; i < m_nCh; i++)
+ 857:         {
+ 858:           m_focusedWidget->keyPress((nxwidget_char_t)m_kbdbuf[i]);
+ 859:           keyboardEvent = true;
+ 860:         }
+ 861:     }
+ 862:
+ 863:   // All of the buffered characters have been consumed
+ 864:
+ 865:   m_nCh = 0;
+=== ctaskbar.cxx (240-465) ===
+ 240:
+ 241:   if (!createBackgroundImage())
+ 242:     {
+ 243:       return false;
+ 244:     }
+ 245:
+ 246:   return true;
+ 247: }
+ 248:
+ 249: /**
+ 250:  * Start the window manager and present the initial displays.  The window
+ 251:  * manager start-up sequence is:
+ 252:  *
+ 253:  * 1. Create the CTaskbar instance,
+ 254:  * 2. Call startApplication repeatedly to add applications to the task bar
+ 255:  * 3. Call startWindowManager to start the display with applications in place
+ 256:  *
+ 257:  * CTaskbar::initWindowManager() prepares the task bar to receive applications.
+ 258:  * CTaskBar::startWindowManager() brings the window manager up with those applications
+ 259:  * in place.
+ 260:  *
+ 261:  * startWindowManager will present the task bar and the background image.  The
+ 262:  * initial taskbar will contain only the start window icon.
+ 263:  *
+ 264:  * @return true on success
+ 265:  */
+ 266:
+ 267: bool CTaskbar::startWindowManager(void)
+ 268: {
+ 269:   // Have we already been started
+ 270:
+ 271:  if (!m_started)
+ 272:     {
+ 273:       // We are now started
+ 274:
+ 275:       m_started = true;
+ 276:
+ 277:       // Decide which application will be the initial 'top' application
+ 278:
+ 279:       m_topApp = (IApplication *)0;
+ 280:       int topIndex = -1;
+ 281:
+ 282:       // No.. Search for that last, non-minimized application (there might not be one)
+ 283:
+ 284:       for (int i = m_slots.size() - 1; i >= 0; i--)
+ 285:         {
+ 286:           IApplication *candidate = m_slots.at(i).app;
+ 287:           if (!candidate->isMinimized())
+ 288:             {
+ 289:               m_topApp = candidate;
+ 290:               topIndex = i;
+ 291:               break;
+ 292:             }
+ 293:         }
+ 294:       ginfo("m_topApp=%p topIndex=%d\n", m_topApp, topIndex);
+ 295:
+ 296:       // Now start each application (whatever that means to the application)
+ 297:
+ 298:       for (int i = 0; i < m_slots.size(); )
+ 299:         {
+ 300:           IApplication *app = m_slots.at(i).app;
+ 301:
+ 302:           ginfo("Starting app[%d]\n", i);
+ 303:           if (!app->run())
+ 304:             {
+ 305:               // Call stopApplication on a failure to start.  This will call
+ 306:               // app->stop() (which is probably not necessary for the application
+ 307:               //  but it should be prepared/ to handle it).  stopApplication()
+ 308:               // will also removed the icon image from the list and delete it.
+ 309:
+ 310:               stopApplication(app);
+ 311:
+ 312:               // Then continue with the next application.  Notice that i is
+ 313:               // not incremented in this case and we will continue with the
+ 314:               // next application which will not be at this same index
+ 315:
+ 316:               continue;
+ 317:             }
+ 318:
+ 319:           // Hide all applications except for the top application.  NOTE:
+ 320:           // topIndex may still be -1, meaning that there is no application
+ 321:           // and that all applications should be hidden.
+ 322:
+ 323:           if (i != topIndex)
+ 324:             {
+ 325:               // Bring the application up in the non-visible state (the
+ 326:               // application may or may not be minimized, but it is not
+ 327:               // visible now).
+ 328:
+ 329:               ginfo("Hiding app[%d]\n", i);
+ 330:               hideApplicationWindow(app);
+ 331:             }
+ 332:           else
+ 333:             {
+ 334:               // Bring up the application as the new top application
+ 335:
+ 336:               ginfo("Showing app[%d]\n", i);
+ 337:               topApplication(app);
+ 338:             }
+ 339:
+ 340:           // The application was successfully initialized.. index to the next application
+ 341:
+ 342:           i++;
+ 343:         }
+ 344:
+ 345:       // If there is no top application (i.e., no applications or all applications
+ 346:       // are minimized), then draw the background image
+ 347:
+ 348:       if (!m_topApp)
+ 349:         {
+ 350:           if (!redrawBackgroundWindow())
+ 351:             {
+ 352:               return false;
+ 353:             }
+ 354:         }
+ 355:
+ 356:       // Draw the taskbar.  It will be draw at a higher level than the application.
+ 357:
+ 358:       return redrawTaskbarWindow();
+ 359:     }
+ 360:
+ 361:   return false;
+ 362: }
+ 363:
+ 364: /**
+ 365:  * Create an normal application window.  Creating a normal application in the
+ 366:  * start window requires three steps:
+ 367:  *
+ 368:  * 1. Call CTaskBar::openApplicationWindow to create a window for the application,
+ 369:  * 2. Instantiate the application, providing the window to the application's
+ 370:  *    constructor,
+ 371:  * 3. Then call CStartWindow::addApplication to add the application to the
+ 372:  *    start window.
+ 373:  *
+ 374:  * When the application is selected from the start window:
+ 375:  *
+ 376:  * 4. Call CTaskBar::startApplication start the application and bring its window to
+ 377:  *    the top.
+ 378:  *
+ 379:  * @param flags. CApplicationWindow flugs for window customization.
+ 380:  */
+ 381:
+ 382: CApplicationWindow *CTaskbar::openApplicationWindow(uint8_t flags)
+ 383: {
+ 384:   // Get a framed window for the application
+ 385:
+ 386:   NXWidgets::CNxTkWindow *window = openFramedWindow();
+ 387:   if (!window)
+ 388:     {
+ 389:       return (CApplicationWindow *)0;
+ 390:     }
+ 391:
+ 392:   // Set size and position of a window in the application area.
+ 393:
+ 394:   setApplicationGeometry(window, false);
+ 395:
+ 396:   // Use this window to instantiate the application window
+ 397:
+ 398:   CApplicationWindow *appWindow = new CApplicationWindow(window, flags);
+ 399:   if (!appWindow)
+ 400:     {
+ 401:       delete window;
+ 402:     }
+ 403:
+ 404:   return appWindow;
+ 405: }
+ 406:
+ 407: /**
+ 408:  * Create a full screen application window.  Creating a new full screen application
+ 409:  * requires three steps:
+ 410:  *
+ 411:  * 1. Call CTaskBar::FullScreenWindow to create a window for the application,
+ 412:  * 2. Instantiate the application, providing the window to the application's
+ 413:  *    constructor,
+ 414:  * 3. Then call CStartWindow::addApplication to add the application to the
+ 415:  *    start window.
+ 416:  *
+ 417:  * When the application is selected from the start window:
+ 418:  *
+ 419:  * 4. Call CTaskBar::startApplication start the application and bring its window to
+ 420:  *    the top.
+ 421:  */
+ 422:
+ 423: CFullScreenWindow *CTaskbar::openFullScreenWindow(void)
+ 424: {
+ 425:   // Get a raw window for the application
+ 426:
+ 427:   NXWidgets::CNxWindow *window = openRawWindow();
+ 428:   if (!window)
+ 429:     {
+ 430:       return (CFullScreenWindow *)0;
+ 431:     }
+ 432:
+ 433:   // Set size and position of a window in the application area.
+ 434:
+ 435:   setApplicationGeometry(window, true);
+ 436:
+ 437:   // Use this window to instantiate the generia application window
+ 438:
+ 439:   CFullScreenWindow *appWindow = new CFullScreenWindow(window);
+ 440:   if (!appWindow)
+ 441:     {
+ 442:       delete window;
+ 443:     }
+ 444:
+ 445:   return appWindow;
+ 446: }
+ 447:
+ 448: /**
+ 449:  * Start an application and add its icon to the taskbar.  The applications's
+ 450:  * window is brought to the top.  Creating a new application in the start
+ 451:  * window requires three steps:
+ 452:  *
+ 453:  * 1. Create the CTaskbar instance,
+ 454:  * 2. Call startApplication repeatedly to add applications to the task bar
+ 455:  * 3. Call startWindowManager to start the display with applications in place
+ 456:  *
+ 457:  * When the application is selected from the start window:
+ 458:  *
+ 459:  * 4. Call startApplication start the application and bring its window to
+ 460:  *    the top.
+ 461:  *
+ 462:  * @param app.  The new application to add to the task bar
+ 463:  * @param minimized.  The new application starts in the minimized state
+ 464:  * @return true on success
+ 465:  */
+=== ctouchkeyboard.cxx (1-225) ===
+   1: #include <nuttx/config.h>
+   2: #include <stdio.h>
+   3:
+   4: #include <cstring>
+   5: #include <unistd.h>
+   6: #include <nuttx/nx/nx.h>
+   7: #include <nuttx/nx/nxfonts.h>
+   8:
+   9: #include "graphics/nxwidgets/cwidgetcontrol.hxx"
+  10: #include "graphics/nxwidgets/cgraphicsport.hxx"
+  11: #include "graphics/nxwidgets/cnxstring.hxx"
+  12: #include "graphics/nxwm/ctouchkeyboard.hxx"
+  13:
+  14: using namespace NxWM;
+  15:
+  16: namespace
+  17: {
+  18:   enum ESpecialKey
+  19:   {
+  20:     KEY_CHAR = 0,
+  21:     KEY_BSP,
+  22:     KEY_SHF,
+  23:     KEY_TAB,
+  24:     KEY_SYM,
+  25:     KEY_CTL,
+  26:     KEY_ESC,
+  27:     KEY_SPC,
+  28:     KEY_UP,
+  29:     KEY_ENT
+  30:   };
+  31:
+  32:   struct SKeyLayout
+  33:   {
+  34:     int16_t     x;
+  35:     int16_t     y;
+  36:     int16_t     w;
+  37:     int16_t     h;
+  38:     uint8_t     special;
+  39:     char        lowerCh;
+  40:     char        shiftCh;
+  41:     char        symCh;
+  42:     const char *lowerLbl;
+  43:     const char *shiftLbl;
+  44:     const char *symLbl;
+  45:   };
+  46:
+  47:   static const SKeyLayout g_keys[CTouchKeyboard::KBD_NUM_KEYS] =
+  48:   {
+  49:     {  4,  3, 41, 25, KEY_CHAR, 'q', 'Q', '1', "q", "Q", "1"},
+  50:     { 47,  3, 41, 25, KEY_CHAR, 'w', 'W', '2', "w", "W", "2"},
+  51:     { 90,  3, 41, 25, KEY_CHAR, 'e', 'E', '3', "e", "E", "3"},
+  52:     {133,  3, 41, 25, KEY_CHAR, 'r', 'R', '4', "r", "R", "4"},
+  53:     {176,  3, 41, 25, KEY_CHAR, 't', 'T', '5', "t", "T", "5"},
+  54:     {219,  3, 41, 25, KEY_CHAR, 'y', 'Y', '6', "y", "Y", "6"},
+  55:     {262,  3, 41, 25, KEY_CHAR, 'u', 'U', '7', "u", "U", "7"},
+  56:     {305,  3, 41, 25, KEY_CHAR, 'i', 'I', '8', "i", "I", "8"},
+  57:     {348,  3, 41, 25, KEY_CHAR, 'o', 'O', '9', "o", "O", "9"},
+  58:     {391,  3, 41, 25, KEY_CHAR, 'p', 'P', '0', "p", "P", "0"},
+  59:     {434,  3, 42, 25, KEY_BSP,   0,   0,   0,  "BSP", "BSP", "BSP"},
+  60:     {  4, 30, 45, 25, KEY_CHAR, 'a', 'A', '/', "a", "A", "/"},
+  61:     { 51, 30, 45, 25, KEY_CHAR, 's', 'S', ':', "s", "S", ":"},
+  62:     { 98, 30, 45, 25, KEY_CHAR, 'd', 'D', ';', "d", "D", ";"},
+  63:     {145, 30, 45, 25, KEY_CHAR, 'f', 'F', '(', "f", "F", "("},
+  64:     {192, 30, 45, 25, KEY_CHAR, 'g', 'G', ')', "g", "G", ")"},
+  65:     {239, 30, 45, 25, KEY_CHAR, 'h', 'H', '$', "h", "H", "$"},
+  66:     {286, 30, 45, 25, KEY_CHAR, 'j', 'J', '&', "j", "J", "&"},
+  67:     {333, 30, 45, 25, KEY_CHAR, 'k', 'K', '@', "k", "K", "@"},
+  68:     {380, 30, 45, 25, KEY_CHAR, 'l', 'L', '"', "l", "L", "\""},
+  69:     {427, 30, 49, 25, KEY_CHAR, '-', '_', '\'', "-", "_", "'"},
+  70:     {  4, 57, 46, 25, KEY_SHF,   0,   0,   0,  "SHF", "*SH", "ABC"},
+  71:     { 52, 57, 38, 25, KEY_CHAR, 'z', 'Z', '~', "z", "Z", "~"},
+  72:     { 92, 57, 38, 25, KEY_CHAR, 'x', 'X', '#', "x", "X", "#"},
+  73:     {132, 57, 38, 25, KEY_CHAR, 'c', 'C', '%', "c", "C", "%"},
+  74:     {172, 57, 38, 25, KEY_CHAR, 'v', 'V', '*', "v", "V", "*"},
+  75:     {212, 57, 38, 25, KEY_CHAR, 'b', 'B', '+', "b", "B", "+"},
+  76:     {252, 57, 38, 25, KEY_CHAR, 'n', 'N', '=', "n", "N", "="},
+  77:     {292, 57, 38, 25, KEY_CHAR, 'm', 'M', '?', "m", "M", "?"},
+  78:     {332, 57, 36, 25, KEY_CHAR, '.', '>', '!', ".", ">", "!"},
+  79:     {370, 57, 36, 25, KEY_CHAR, '/', '?', '\\', "/", "?", "\\"},
+  80:     {408, 57, 68, 25, KEY_TAB,   0,   0,   0,  "TAB", "TAB", "TAB"},
+  81:     {  4, 84, 52, 25, KEY_SYM,   0,   0,   0,  "123", "123", "ABC"},
+  82:     { 58, 84, 48, 25, KEY_CTL,   0,   0,   0,  "CTL", "CTL", "CTL"},
+  83:     {108, 84, 48, 25, KEY_ESC,   0,   0,   0,  "ESC", "ESC", "ESC"},
+  84:     {158, 84,158, 25, KEY_SPC,   0,   0,   0,  "SPACE", "SPACE", "SPACE"},
+  85:     {318, 84, 42, 25, KEY_UP,    0,   0,   0,  "UP",  "UP",  "UP"},
+  86:     {362, 84, 38, 25, KEY_CHAR, ',', '<', '|', ",", "<", "|"},
+  87:     {402, 84, 74, 25, KEY_ENT,   0,   0,   0,  "ENT", "ENT", "ENT"}
+  88:   };
+  89: }
+  90:
+  91: CTouchKeyboard::CTouchKeyboard(NXWidgets::CNxServer *server,
+  92:                                NXWidgets::CNxWindow *window)
+  93: {
+  94:   m_server  = server;
+  95:   m_window  = window;
+  96:   m_font    = (NXWidgets::CNxFont *)0;
+  97:   m_width   = 480;
+  98:   m_visible = false;
+  99:   m_shift   = false;
+ 100:   m_sym     = false;
+ 101:   m_ctrl    = false;
+ 102:
+ 103:   for (int i = 0; i < KBD_NUM_KEYS; i++)
+ 104:     {
+ 105:       m_keys[i] = (NXWidgets::CButton *)0;
+ 106:     }
+ 107: }
+ 108:
+ 109: CTouchKeyboard::~CTouchKeyboard(void)
+ 110: {
+ 111:   for (int i = 0; i < KBD_NUM_KEYS; i++)
+ 112:     {
+ 113:       if (m_keys[i])
+ 114:         {
+ 115:           delete m_keys[i];
+ 116:           m_keys[i] = (NXWidgets::CButton *)0;
+ 117:         }
+ 118:     }
+ 119:
+ 120:   if (m_font)
+ 121:     {
+ 122:       delete m_font;
+ 123:       m_font = (NXWidgets::CNxFont *)0;
+ 124:     }
+ 125:
+ 126:   if (m_window)
+ 127:     {
+ 128:       NXWidgets::CWidgetControl *control = m_window->getWidgetControl();
+ 129:       if (control)
+ 130:         {
+ 131:           delete control;
+ 132:           delete m_window;
+ 133:           m_window = (NXWidgets::CNxWindow *)0;
+ 134:         }
+ 135:     }
+ 136: }
+ 137:
+ 138: bool CTouchKeyboard::create(const struct nxgl_size_s &displaySize)
+ 139: {
+ 140:   m_width = displaySize.w;
+ 141:
+ 142:   struct nxgl_point_s pos;
+ 143:   struct nxgl_size_s  size;
+ 144:   pos.x  = 0;
+ 145:   pos.y  = displaySize.h - KBD_HEIGHT;
+ 146:   size.w = displaySize.w;
+ 147:   size.h = KBD_HEIGHT;
+ 148:
+ 149:   m_window->setPosition(&pos);
+ 150:   m_window->setSize(&size);
+ 151:
+ 152:   m_font = new NXWidgets::CNxFont((nx_fontid_e)FONTID_MONO5X8,
+ 153:                                   CONFIG_NXWM_DEFAULT_FONTCOLOR,
+ 154:                                   CONFIG_NXWM_TRANSPARENT_COLOR);
+ 155:   if (!m_font)
+ 156:     {
+ 157:       return false;
+ 158:     }
+ 159:
+ 160:   NXWidgets::CWidgetControl *control = m_window->getWidgetControl();
+ 161:
+ 162:   for (int i = 0; i < KBD_NUM_KEYS; i++)
+ 163:     {
+ 164:       const SKeyLayout &k = g_keys[i];
+ 165:       m_keys[i] = new NXWidgets::CButton(control, k.x, k.y, k.w, k.h,
+ 166:                                          k.lowerLbl);
+ 167:       if (!m_keys[i])
+ 168:         {
+ 169:           return false;
+ 170:         }
+ 171:
+ 172:       m_keys[i]->setFont(m_font);
+ 173:       m_keys[i]->addWidgetEventHandler(this);
+ 174:       m_keys[i]->disableDrawing();
+ 175:       m_keys[i]->setRaisesEvents(false);
+ 176:     }
+ 177:
+ 178:   hide();
+ 179:   return true;
+ 180: }
+ 181:
+ 182: void CTouchKeyboard::show(const struct nxgl_size_s &displaySize)
+ 183: {
+ 184:   m_width = displaySize.w;
+ 185:
+ 186:   struct nxgl_point_s pos;
+ 187:   struct nxgl_size_s  size;
+ 188:   pos.x  = 0;
+ 189:   pos.y  = displaySize.h - KBD_HEIGHT;
+ 190:   size.w = displaySize.w;
+ 191:   size.h = KBD_HEIGHT;
+ 192:
+ 193:   m_window->setPosition(&pos);
+ 194:   m_window->setSize(&size);
+ 195:   for (int i = 0; i < 12; i++)
+ 196:     {
+ 197:       struct nxgl_size_s curSize;
+ 198:       if (m_window->getSize(&curSize) &&
+ 199:           curSize.w == size.w && curSize.h == size.h)
+ 200:         {
+ 201:           break;
+ 202:         }
+ 203:       usleep(5000);
+ 204:     }
+ 205:   m_window->raise();
+ 206:   m_visible = true;
+ 207:   redraw();
+ 208: }
+ 209:
+ 210: void CTouchKeyboard::hide(void)
+ 211: {
+ 212:   m_visible = false;
+ 213:   for (int i = 0; i < KBD_NUM_KEYS; i++)
+ 214:     {
+ 215:       if (m_keys[i])
+ 216:         {
+ 217:           m_keys[i]->disableDrawing();
+ 218:           m_keys[i]->setRaisesEvents(false);
+ 219:         }
+ 220:     }
+ 221:
+ 222:   m_window->lower();
+ 223: }
+ 224:
+ 225: void CTouchKeyboard::redraw(void)
+=== Board.mk ETC_ROMFS / genromfs ===
+nuttx/boards/Board.mk-26-
+nuttx/boards/Board.mk-27-RCOBJS = $(RCSRCS:%=$(ETCDIR)$(DELIM)%)
+nuttx/boards/Board.mk-28-
+nuttx/boards/Board.mk-29-$(RCOBJS): $(ETCDIR)$(DELIM)%: %
+nuttx/boards/Board.mk-30-       $(Q) mkdir -p $(dir $@)
+nuttx/boards/Board.mk-31-       $(call PREPROCESS, $<, $@)
+nuttx/boards/Board.mk-32-
+nuttx/boards/Board.mk-33-$(ETCSRC): $(foreach raw,$(RCRAWS), $(if $(wildcard $(BOARD_DIR)$(DELIM)src$(DELIM)$(raw)), $(BOARD_DIR)$(DELIM)src$(DELIM)$(raw), $(if $(wildcard $(BOARD_COMMON_DIR)$(DELIM)$(raw)), $(BOARD_COMMON_DIR)$(DELIM)$(raw), $(BOARD_DIR)$(DELIM)src$(DELIM)$(raw)))) $(RCOBJS) $(TOPDIR)$(DELIM).config
+nuttx/boards/Board.mk-34-       $(foreach raw, $(RCRAWS), \
+nuttx/boards/Board.mk-35-         $(shell rm -rf $(ETCDIR)$(DELIM)$(raw)) \
+nuttx/boards/Board.mk-36-         $(shell mkdir -p $(dir $(ETCDIR)$(DELIM)$(raw))) \
+nuttx/boards/Board.mk-37-         $(shell cp -rfp $(if $(wildcard $(BOARD_DIR)$(DELIM)src$(DELIM)$(raw)), $(BOARD_DIR)$(DELIM)src$(DELIM)$(raw), $(if $(wildcard $(BOARD_COMMON_DIR)$(DELIM)$(raw)), $(BOARD_COMMON_DIR)$(DELIM)$(raw), $(BOARD_DIR)$(DELIM)src$(DELIM)$(raw))) $(ETCDIR)$(DELIM)$(raw)))
+nuttx/boards/Board.mk:38:ifeq ($(CONFIG_BOARD_ETC_ROMFS_PASSWD_ENABLE),y)
+nuttx/boards/Board.mk-39-       $(Q) set -e; \
+nuttx/boards/Board.mk:40:       mkdir -p $(ETCDIR)$(DELIM)$(CONFIG_ETC_ROMFSMOUNTPT); \
+nuttx/boards/Board.mk-41-       $(TOPDIR)$(DELIM)tools$(DELIM)board_romfs_mkpasswd.sh \
+nuttx/boards/Board.mk-42-               $(TOPDIR) $(ETCDIR)$(DELIM).romfs_passwd.txt \
+nuttx/boards/Board.mk-43-               $(TOPDIR)$(DELIM)tools$(DELIM)mkpasswd$(HOSTEXEEXT) \
+nuttx/boards/Board.mk:44:               $(ETCDIR)$(DELIM)$(CONFIG_ETC_ROMFSMOUNTPT)$(DELIM)passwd \
+nuttx/boards/Board.mk:45:               --user $(CONFIG_BOARD_ETC_ROMFS_PASSWD_USER) \
+nuttx/boards/Board.mk:46:               --uid $(CONFIG_BOARD_ETC_ROMFS_PASSWD_UID) \
+nuttx/boards/Board.mk:47:               --gid $(CONFIG_BOARD_ETC_ROMFS_PASSWD_GID) \
+nuttx/boards/Board.mk:48:               --home $(CONFIG_BOARD_ETC_ROMFS_PASSWD_HOME)
+nuttx/boards/Board.mk-49-endif
+nuttx/boards/Board.mk:50:       $(Q) genromfs -f romfs.img -d $(ETCDIR)$(DELIM)$(CONFIG_ETC_ROMFSMOUNTPT) -V "NSHInitVol"
+nuttx/boards/Board.mk-51-       $(Q) echo "#include <nuttx/compiler.h>" > $@
+nuttx/boards/Board.mk-52-       $(Q) xxd -i romfs.img | sed -e "s/^unsigned char/const unsigned char aligned_data(4)/g" >> $@
+nuttx/boards/Board.mk-53-       $(Q) rm romfs.img
+nuttx/boards/Board.mk-54-endif
+nuttx/boards/Board.mk-55-
+nuttx/boards/Board.mk-56-ifneq ($(ZDSVERSION),)
+nuttx/boards/Board.mk-57-AOBJS = $(ASRCS:.S=$(OBJEXT))
+nuttx/boards/Board.mk-58-else
+nuttx/boards/Board.mk-59-AOBJS = $(ASRCS:$(ASMEXT)=$(OBJEXT))
+nuttx/boards/Board.mk-60-endif
+nuttx/boards/Board.mk-61-COBJS = $(CSRCS:.c=$(OBJEXT))
+nuttx/boards/Board.mk-62-CXXOBJS = $(CXXSRCS:.cxx=$(OBJEXT))
+--
+apps/nshlib/Kconfig-1273-               Determines if NSH starts Dropbear automatically.
+apps/nshlib/Kconfig-1274-
+apps/nshlib/Kconfig-1275-endmenu # Dropbear Configuration
+apps/nshlib/Kconfig-1276-
+apps/nshlib/Kconfig-1277-config NSH_LOGIN
+apps/nshlib/Kconfig-1278-       bool
+apps/nshlib/Kconfig-1279-       default n
+apps/nshlib/Kconfig-1280-
+apps/nshlib/Kconfig-1281-config NSH_CONSOLE_LOGIN
+apps/nshlib/Kconfig-1282-       bool "Console Login"
+apps/nshlib/Kconfig-1283-       default n
+apps/nshlib/Kconfig-1284-       depends on FSUTILS_PASSWD
+apps/nshlib/Kconfig:1285:       depends on !ETC_ROMFS || BOARD_ETC_ROMFS_PASSWD_ENABLE
+apps/nshlib/Kconfig-1286-       select NSH_LOGIN
+apps/nshlib/Kconfig-1287-       ---help---
+apps/nshlib/Kconfig-1288-               If defined, then the console user will be required to provide a
+apps/nshlib/Kconfig-1289-               username and password to start the NSH shell.  Requires
+apps/nshlib/Kconfig-1290-               CONFIG_FSUTILS_PASSWD (PBKDF2-HMAC-SHA256) so credentials are
+apps/nshlib/Kconfig-1291-               verified against the encrypted password file.
+apps/nshlib/Kconfig-1292-
+apps/nshlib/Kconfig:1293:               When CONFIG_ETC_ROMFS is enabled, also enable
+apps/nshlib/Kconfig:1294:               CONFIG_BOARD_ETC_ROMFS_PASSWD_ENABLE so /etc/passwd is generated
+apps/nshlib/Kconfig-1295-               at build time (or provide the passwd file by other means and leave
+apps/nshlib/Kconfig:1296:               ETC_ROMFS disabled).
+apps/nshlib/Kconfig-1297-
+apps/nshlib/Kconfig-1298-config NSH_TELNET_LOGIN
+apps/nshlib/Kconfig-1299-       bool "Telnet Login"
+apps/nshlib/Kconfig-1300-       default n
+apps/nshlib/Kconfig-1301-       depends on NSH_TELNET && FSUTILS_PASSWD
+apps/nshlib/Kconfig:1302:       depends on !ETC_ROMFS || BOARD_ETC_ROMFS_PASSWD_ENABLE
+apps/nshlib/Kconfig-1303-       select NSH_LOGIN
+apps/nshlib/Kconfig-1304-       ---help---

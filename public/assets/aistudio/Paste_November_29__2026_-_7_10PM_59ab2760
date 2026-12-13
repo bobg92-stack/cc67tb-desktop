@@ -1,0 +1,1341 @@
+──(bg9211014🎃kali)-[~]
+└─$ cd /home/bg9211014/lpc1788_workspace && {
+  echo "=== nxwm_main.cxx ==="
+  nl -ba apps/graphics/nxwm/src/nxwm_main.cxx
+  echo "=== ctaskbar.cxx (620-715, 1425-1630) ==="
+  awk 'NR>=620&&NR<=715 || NR>=1425&&NR<=1630 {printf "%4d: %s\n", NR, $0}' apps/graphics/nxwm/src/ctaskbar.cxx
+  echo "=== cstartwindow.cxx (200-460) ==="
+  awk 'NR>=200&&NR<=460 {printf "%4d: %s\n", NR, $0}' apps/graphics/nxwm/src/cstartwindow.cxx
+  echo "=== cimage / cwidgetcontrol diff ==="
+  git -C apps diff --unified=2 graphics/nxwm/src/cimage.cxx graphics/nxwm/src/cwidgetcontrol.cxx
+  echo "=== ROMFS / autostart config & tools ==="
+  grep -nE 'ETC_ROMFS|NSH_ROMFSETC|ROMFSETC|NSH_INITSCRIPT' nuttx/.config
+  grep -n -A 10 'config ETC_ROMFS\|config NSH_ROMFSETC' nuttx/boards/Kconfig apps/nshlib/Kconfig 2>/dev/null
+  which genromfs xxd
+  find nuttx/boards/arm/lpc17xx_40xx/open1788 -maxdepth 4 \( -name '*rc*' -o -name '*romfs*' \)
+}
+=== nxwm_main.cxx ===
+     1  /////////////////////////////////////////////////////////////////////////////
+     2  // apps/graphics/nxwm/src/nxwm_main.cxx
+     3  //
+     4  // SPDX-License-Identifier: Apache-2.0
+     5  //
+     6  // Licensed to the Apache Software Foundation (ASF) under one or more
+     7  // contributor license agreements.  See the NOTICE file distributed with
+     8  // this work for additional information regarding copyright ownership.  The
+     9  // ASF licenses this file to you under the Apache License, Version 2.0 (the
+    10  // "License"); you may not use this file except in compliance with the
+    11  // License.  You may obtain a copy of the License at
+    12  //
+    13  //   http://www.apache.org/licenses/LICENSE-2.0
+    14  //
+    15  // Unless required by applicable law or agreed to in writing, software
+    16  // distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+    17  // WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
+    18  // License for the specific language governing permissions and limitations
+    19  // under the License.
+    20  //
+    21  //////////////////////////////////////////////////////////////////////////////
+    22
+    23  /////////////////////////////////////////////////////////////////////////////
+    24  // Included Files
+    25  /////////////////////////////////////////////////////////////////////////////
+    26
+    27  #include <nuttx/config.h>
+    28
+    29  #include <cstdio>
+    30  #include <cstdlib>
+    31
+    32  #include <unistd.h>
+    33  #include <sys/boardctl.h>
+    34
+    35  #ifdef CONFIG_NXWM_TOUCHSCREEN_CONFIGDATA
+    36  #  include "platform/configdata.h"
+    37  #endif
+    38
+    39  #include "graphics/nxwm/ctaskbar.hxx"
+    40  #include "graphics/nxwm/cstartwindow.hxx"
+    41
+    42  #ifdef CONFIG_NXWM_NXTERM
+    43  #  include "graphics/nxwm/cnxterm.hxx"
+    44  #endif
+    45
+    46  #include "graphics/nxwm/chexcalculator.hxx"
+    47  #include "graphics/nxwm/cclock.hxx"
+    48  #include "graphics/nxwm/csysinfo.hxx"
+    49  #include "graphics/nxwm/csdcard.hxx"
+    50  #include "graphics/nxwm/cuart2terminal.hxx"
+    51  #ifdef CONFIG_NXWM_NXTERM
+    52  #  include "graphics/nxwm/cnctermtool.hxx"
+    53  #endif
+    54
+    55  #ifdef CONFIG_NXWM_MEDIAPLAYER
+    56  #  include "graphics/nxwm/cmediaplayer.hxx"
+    57  #endif
+    58
+    59  #ifdef CONFIG_NXWM_TOUCHSCREEN
+    60  #  include "graphics/nxwm/ctouchscreen.hxx"
+    61  #  include "graphics/nxwm/ccalibration.hxx"
+    62  #endif
+    63
+    64  #ifdef CONFIG_NXWM_KEYBOARD
+    65  #  include "graphics/nxwm/ckeyboard.hxx"
+    66  #endif
+    67
+    68  /////////////////////////////////////////////////////////////////////////////
+    69  // Private Types
+    70  /////////////////////////////////////////////////////////////////////////////
+    71
+    72  struct SNxWmTest
+    73  {
+    74    NxWM::CTaskbar     *taskbar;             // The task bar
+    75    NxWM::CStartWindow *startwindow;         // The start window
+    76  #ifdef CONFIG_NXWM_TOUCHSCREEN
+    77    NxWM::CTouchscreen *touchscreen;         // The touchscreen
+    78    NxWM::IApplication *calibrationApp;      // Startup calibration application
+    79    struct NxWM::SCalibrationData calibData; // Calibration data
+    80    bool                calibrated;          // True: Touchscreen has been calibrated
+    81  #endif
+    82  };
+    83
+    84  /////////////////////////////////////////////////////////////////////////////
+    85  // Private Data
+    86  /////////////////////////////////////////////////////////////////////////////
+    87
+    88  static struct SNxWmTest g_nxwmtest;
+    89  static volatile bool g_nxwmStarted;
+    90
+    91  /////////////////////////////////////////////////////////////////////////////
+    92  // Public Function Prototypes
+    93  /////////////////////////////////////////////////////////////////////////////
+    94
+    95  // Suppress name-mangling
+    96
+    97  extern "C" int main(int argc, char *argv[]);
+    98
+    99  /////////////////////////////////////////////////////////////////////////////
+   100  // Public Functions
+   101  /////////////////////////////////////////////////////////////////////////////
+   102
+   103  /////////////////////////////////////////////////////////////////////////////
+   104  // Name: cleanup
+   105  /////////////////////////////////////////////////////////////////////////////
+   106
+   107  static void testCleanUpAndExit(int exitCode)
+   108  {
+   109  #ifdef CONFIG_NXWM_TOUCHSCREEN
+   110    if (g_nxwmtest.touchscreen)
+   111      {
+   112        delete g_nxwmtest.touchscreen;
+   113      }
+   114  #endif
+   115
+   116    // Delete the task bar then the start window.  the order is important because
+   117    // we must bet all of the application references out of the task bar before
+   118    // deleting the start window.  When the start window is deleted, it will
+   119    // also delete of of the resources contained within the start window.
+   120
+   121    if (g_nxwmtest.taskbar)
+   122      {
+   123        delete g_nxwmtest.taskbar;
+   124      }
+   125
+   126    if (g_nxwmtest.startwindow)
+   127      {
+   128        delete g_nxwmtest.startwindow;
+   129      }
+   130
+   131    g_nxwmStarted = false;
+   132
+   133    // And exit
+   134
+   135    exit(exitCode);
+   136  }
+   137
+   138  /////////////////////////////////////////////////////////////////////////////
+   139  // Name: createTaskbar
+   140  /////////////////////////////////////////////////////////////////////////////
+   141
+   142  static bool createTaskbar(void)
+   143  {
+   144    // Create an instance of the Task Bar.
+   145    //
+   146    // The general sequence for initializing the task bar is:
+   147    //
+   148    // 1. Create the CTaskbar instance,
+   149    // 2. Call the CTaskbar::connect() method to connect to the NX server (CTaskbar
+   150    //    inherits the connect method from CNxServer),
+   151    // 3. Call the CTaskbar::initWindowManager() method to initialize the task bar.
+   152    // 3. Call CTaskBar::startApplication repeatedly to add applications to the task bar
+   153    // 4. Call CTaskBar::startWindowManager to start the display with applications in place
+   154
+   155    g_nxwmtest.taskbar = new NxWM::CTaskbar();
+   156    if (!g_nxwmtest.taskbar)
+   157      {
+   158        printf("createTaskbar: ERROR: Failed to instantiate CTaskbar\n");
+   159        return false;
+   160      }
+   161
+   162    // Connect to the NX server
+   163
+   164    if (!g_nxwmtest.taskbar->connect())
+   165      {
+   166        printf("createTaskbar: ERROR: Failed to connect CTaskbar instance to the NX server\n");
+   167        return false;
+   168      }
+   169
+   170    // Initialize the task bar
+   171    //
+   172    // Taskbar::initWindowManager() prepares the task bar to receive applications.
+   173    // CTaskBar::startWindowManager() brings the window manager up with those applications
+   174    // in place.
+   175
+   176    if (!g_nxwmtest.taskbar->initWindowManager())
+   177      {
+   178        printf("createTaskbar: ERROR: Failed to initialize CTaskbar instance\n");
+   179        return false;
+   180      }
+   181
+   182    return true;
+   183  }
+   184
+   185  /////////////////////////////////////////////////////////////////////////////
+   186  // Name: createStartWindow
+   187  /////////////////////////////////////////////////////////////////////////////
+   188
+   189  static bool createStartWindow(void)
+   190  {
+   191    // Create the start window.  The start window is unique among applications
+   192    // because it has no factory.  The general sequence for setting up the
+   193    // start window is:
+   194    //
+   195    // 1. Create and open a CApplicationWindow
+   196    // 2. Use the window to create the CStartWindow the start window application
+   197    // 2. Call Cstartwindow::addApplication numerous times to install applications
+   198    //    in the start window.
+   199    // 3. Call CTaskBar::startApplication (initially minimized) to start the start
+   200    //    window application.
+   201    //
+   202    // NOTE: that the start window should not have a stop button.
+   203
+   204    NxWM::CApplicationWindow *window = g_nxwmtest.taskbar->openApplicationWindow(NxWM::CApplicationWindow::WINDOW_PERSISTENT);
+   205    if (!window)
+   206      {
+   207        printf("createStartWindow: ERROR: Failed to create CApplicationWindow\n");
+   208        return false;
+   209      }
+   210
+   211    // Open the window (it is hot in here)
+   212
+   213    if (!window->open())
+   214      {
+   215        printf("createStartWindow: ERROR: Failed to open CApplicationWindow\n");
+   216        delete window;
+   217        return false;
+   218      }
+   219
+   220    // Instantiate the application, providing the window to the application's
+   221    // constructor
+   222
+   223    g_nxwmtest.startwindow = new NxWM::CStartWindow(g_nxwmtest.taskbar, window);
+   224    if (!g_nxwmtest.startwindow)
+   225      {
+   226        gerr("ERROR: Failed to instantiate CStartWindow\n");
+   227        delete window;
+   228        return false;
+   229      }
+   230
+   231    // Keep the start window available as the fallback once startup
+   232    // calibration completes.
+   233
+   234    if (!g_nxwmtest.taskbar->startApplication(g_nxwmtest.startwindow, false))
+   235      {
+   236        printf("createStartWindow: ERROR: Failed to start the start window application\n");
+   237        return false;
+   238      }
+   239
+   240    return true;
+   241  }
+   242
+   243  /////////////////////////////////////////////////////////////////////////////
+   244  // Name: startWindowManager
+   245  /////////////////////////////////////////////////////////////////////////////
+   246
+   247  static bool startWindowManager(void)
+   248  {
+   249    // Start the window manager
+   250
+   251    if (!g_nxwmtest.taskbar->startWindowManager())
+   252      {
+   253        printf("startWindowManager: ERROR: Failed to start the window manager\n");
+   254        return false;
+   255      }
+   256
+   257    return true;
+   258  }
+   259
+   260  /////////////////////////////////////////////////////////////////////////////
+   261  // Name: createTouchScreen
+   262  /////////////////////////////////////////////////////////////////////////////
+   263
+   264  #ifdef CONFIG_NXWM_TOUCHSCREEN
+   265  static bool createTouchScreen(void)
+   266  {
+   267    // Get the physical size of the display in pixels
+   268
+   269    struct nxgl_size_s displaySize;
+   270    g_nxwmtest.taskbar->getDisplaySize(displaySize);
+   271
+   272      // Create the touchscreen device
+   273
+   274    g_nxwmtest.touchscreen = new NxWM::CTouchscreen(g_nxwmtest.taskbar, &displaySize);
+   275    if (!g_nxwmtest.touchscreen)
+   276      {
+   277        printf("createTouchScreen: ERROR: Failed to create CTouchscreen\n");
+   278        return false;
+   279      }
+   280
+   281    if (!g_nxwmtest.touchscreen->start())
+   282      {
+   283        printf("createTouchScreen: ERROR: Failed start the touchscreen listener\n");
+   284        delete g_nxwmtest.touchscreen;
+   285        return false;
+   286      }
+   287
+   288    return true;
+   289  }
+   290  #endif
+   291
+   292  /////////////////////////////////////////////////////////////////////////////
+   293  // Name: createKeyboard
+   294  /////////////////////////////////////////////////////////////////////////////
+   295
+   296  #ifdef CONFIG_NXWM_KEYBOARD
+   297  static bool createKeyboard(void)
+   298  {
+   299    NxWM::CKeyboard *keyboard = new NxWM::CKeyboard(g_nxwmtest.taskbar);
+   300    if (!keyboard)
+   301      {
+   302        printf("createKeyboard: ERROR: Failed to create CKeyboard\n");
+   303        return false;
+   304      }
+   305
+   306    if (!keyboard->start())
+   307      {
+   308        printf("createKeyboard: ERROR: Failed start the keyboard listener\n");
+   309        delete keyboard;
+   310        return false;
+   311      }
+   312
+   313    return true;
+   314  }
+   315  #endif
+   316
+   317  /////////////////////////////////////////////////////////////////////////////
+   318  // Name: createCalibration
+   319  /////////////////////////////////////////////////////////////////////////////
+   320
+   321  #ifdef CONFIG_NXWM_TOUCHSCREEN
+   322  static bool createCalibration(void)
+   323  {
+   324    // Create the CCalibrationFactory application factory
+   325
+   326    NxWM::CCalibrationFactory *factory = new NxWM::CCalibrationFactory(g_nxwmtest.taskbar, g_nxwmtest.touchscreen);
+   327    if (!factory)
+   328      {
+   329        printf("createCalibration: ERROR: Failed to create CCalibrationFactory\n");
+   330        return false;
+   331      }
+   332
+   333    // Create the startup calibration application without adding it to the start window
+   334    // (re-launching calibration from the start window is unsupported).
+   335
+   336    NxWM::IApplication *calibration = factory->create();
+   337    delete factory;
+   338    if (!calibration)
+   339      {
+   340        printf("createCalibration: ERROR: Failed to create CCalibration\n");
+   341        return false;
+   342      }
+   343
+   344  #ifdef CONFIG_NXWM_TOUCHSCREEN_CONFIGDATA
+   345    // Check if we have previously stored calibration data
+   346
+   347    int ret = platform_getconfig(CONFIGDATA_TSCALIBRATION, 0,
+   348                                 (FAR uint8_t *)&g_nxwmtest.calibData,
+   349                                 sizeof(struct NxWM::SCalibrationData));
+   350    if (ret == OK)
+   351      {
+   352        // We successfully got the calibration data from the platform-specific
+   353        // logic.  This might fail if (1) calibration data was never saved, or
+   354        // (2) if some failure occurred while trying to obtain the configuration
+   355        // data.  In either event, the appropriate thing to do is to perform
+   356        // the calibration.
+   357
+   358        // Provide the calibration data to the touchscreen thread
+   359
+   360        g_nxwmtest.touchscreen->setCalibrationData(g_nxwmtest.calibData);
+   361        g_nxwmtest.touchscreen->setEnabled(true);
+   362        g_nxwmtest.calibrated = true;
+   363      }
+   364    else
+   365  #endif
+   366      {
+   367        // Call CTaskBar::startApplication to start the Calibration application.
+   368        // Nothing will be displayed because the window manager has not yet been
+   369        // started.
+   370
+   371        g_nxwmtest.calibrated = false;
+   372
+   373        if (!g_nxwmtest.taskbar->startApplication(calibration, false))
+   374          {
+   375            printf("createCalibration ERROR: Failed to start the calibration application\n");
+   376            delete calibration;
+   377            return false;
+   378          }
+   379
+   380        g_nxwmtest.calibrationApp = calibration;
+   381      }
+   382
+   383    return true;
+   384  }
+   385  #endif
+   386
+   387  /////////////////////////////////////////////////////////////////////////////
+   388  // Name: createNxTerm
+   389  /////////////////////////////////////////////////////////////////////////////
+   390
+   391  #ifdef CONFIG_NXWM_NXTERM
+   392  static bool createNxTerm(void)
+   393  {
+   394    // Add the NxTerm application to the start window
+   395
+   396    NxWM::CNxTermFactory *console = new  NxWM::CNxTermFactory(g_nxwmtest.taskbar);
+   397    if (!console)
+   398      {
+   399        printf("createNxTerm: ERROR: Failed to instantiate CNxTermFactory\n");
+   400        return false;
+   401      }
+   402
+   403    if (!g_nxwmtest.startwindow->addApplication(console))
+   404      {
+   405        printf("createNxTerm: ERROR: Failed to add CNxTermFactory to the start window\n");
+   406        delete console;
+   407        return false;
+   408      }
+   409
+   410    return true;
+   411  }
+   412  #endif
+   413
+   414  /////////////////////////////////////////////////////////////////////////////
+   415  // Name: createHexCalculator
+   416  /////////////////////////////////////////////////////////////////////////////
+   417
+   418  static bool createHexCalculator(void)
+   419  {
+   420    // Add the hex calculator application to the start window
+   421
+   422    NxWM::CHexCalculatorFactory *calculator = new  NxWM::CHexCalculatorFactory(g_nxwmtest.taskbar);
+   423    if (!calculator)
+   424      {
+   425        printf("createHexCalculator: ERROR: Failed to instantiate CHexCalculatorFactory\n");
+   426        return false;
+   427      }
+   428
+   429    if (!g_nxwmtest.startwindow->addApplication(calculator))
+   430      {
+   431        printf("createHexCalculator: ERROR: Failed to add CHexCalculatorFactory to the start window\n");
+   432        delete calculator;
+   433        return false;
+   434      }
+   435
+   436    return true;
+   437  }
+   438
+   439  static bool createClock(void)
+   440  {
+   441    NxWM::CClockFactory *clockApp = new NxWM::CClockFactory(g_nxwmtest.taskbar);
+   442    if (!clockApp)
+   443      {
+   444        printf("createClock: ERROR: Failed to instantiate CClockFactory\n");
+   445        return false;
+   446      }
+   447
+   448    if (!g_nxwmtest.startwindow->addApplication(clockApp))
+   449      {
+   450        printf("createClock: ERROR: Failed to add CClockFactory to the start window\n");
+   451        delete clockApp;
+   452        return false;
+   453      }
+   454
+   455    return true;
+   456  }
+   457
+   458  static bool createSysInfo(void)
+   459  {
+   460    NxWM::CSysInfoFactory *sysinfo = new NxWM::CSysInfoFactory(g_nxwmtest.taskbar);
+   461    if (!sysinfo)
+   462      {
+   463        printf("createSysInfo: ERROR: Failed to instantiate CSysInfoFactory\n");
+   464        return false;
+   465      }
+   466
+   467    if (!g_nxwmtest.startwindow->addApplication(sysinfo))
+   468      {
+   469        printf("createSysInfo: ERROR: Failed to add CSysInfoFactory to the start window\n");
+   470        delete sysinfo;
+   471        return false;
+   472      }
+   473
+   474    return true;
+   475  }
+   476
+   477  static bool createSDCard(void)
+   478  {
+   479    NxWM::CSDCardFactory *sdcard = new NxWM::CSDCardFactory(g_nxwmtest.taskbar);
+   480    if (!sdcard) return false;
+   481    if (!g_nxwmtest.startwindow->addApplication(sdcard))
+   482      {
+   483        delete sdcard;
+   484        return false;
+   485      }
+   486    return true;
+   487  }
+   488
+   489  static bool createUART2Terminal(void)
+   490  {
+   491    NxWM::CUART2TerminalFactory *uart2 = new NxWM::CUART2TerminalFactory(g_nxwmtest.taskbar);
+   492    if (!uart2) return false;
+   493    if (!g_nxwmtest.startwindow->addApplication(uart2))
+   494      {
+   495        delete uart2;
+   496        return false;
+   497      }
+   498    return true;
+   499  }
+   500
+   501  #ifdef CONFIG_NXWM_NXTERM
+   502  static bool createNxTermTool(void)
+   503  {
+   504    NxWM::CNxTermToolFactory *tools = new NxWM::CNxTermToolFactory(g_nxwmtest.taskbar);
+   505    if (!tools) return false;
+   506    if (!g_nxwmtest.startwindow->addApplication(tools))
+   507      {
+   508        delete tools;
+   509        return false;
+   510      }
+   511    return true;
+   512  }
+   513  #endif
+   514
+   515  /////////////////////////////////////////////////////////////////////////////
+   516  // Name: createMediaPlayer
+   517  /////////////////////////////////////////////////////////////////////////////
+   518
+   519  #ifdef CONFIG_NXWM_MEDIAPLAYER
+   520  static bool createMediaPlayer(void)
+   521  {
+   522    // Add the hex calculator application to the start window
+   523
+   524    NxWM::CMediaPlayerFactory *mediaplayer = new  NxWM::CMediaPlayerFactory(g_nxwmtest.taskbar);
+   525    if (!mediaplayer)
+   526      {
+   527        printf("createMediaPlayer: ERROR: Failed to instantiate CMediaPlayerFactory\n");
+   528        return false;
+   529      }
+   530
+   531    if (!g_nxwmtest.startwindow->addApplication(mediaplayer))
+   532      {
+   533        printf("createMediaPlayer: ERROR: Failed to add CMediaPlayerFactory to the start window\n");
+   534        delete mediaplayer;
+   535        return false;
+   536      }
+   537
+   538    return true;
+   539  }
+   540  #endif
+   541
+   542  /////////////////////////////////////////////////////////////////////////////
+   543  // Public Functions
+   544  /////////////////////////////////////////////////////////////////////////////
+   545
+   546  /////////////////////////////////////////////////////////////////////////////
+   547  // nxwm_main
+   548  /////////////////////////////////////////////////////////////////////////////
+   549
+   550  int main(int argc, char *argv[])
+   551  {
+   552    if (g_nxwmStarted)
+   553      {
+   554        printf("nxwm_main: Already running; ignoring duplicate launch\n");
+   555        return EXIT_SUCCESS;
+   556      }
+   557
+   558    g_nxwmStarted = true;
+   559
+   560  #ifdef CONFIG_NXWM_NXTERM
+   561    // Initialize the NSH library
+   562
+   563    if (!NxWM::nshlibInitialize())
+   564      {
+   565        printf("nxwm_main: ERROR: Failed to initialize the NSH library\n");
+   566        g_nxwmStarted = false;
+   567        return EXIT_FAILURE;
+   568      }
+   569  #endif
+   570
+   571    // Create the task bar.
+   572
+   573    if (!createTaskbar())
+   574      {
+   575        printf("nxwm_main: ERROR: Failed to create the task bar\n");
+   576        testCleanUpAndExit(EXIT_FAILURE);
+   577      }
+   578
+   579    // Create the start window.
+   580
+   581    if (!createStartWindow())
+   582      {
+   583        printf("nxwm_main: ERROR: Failed to create the start window\n");
+   584        testCleanUpAndExit(EXIT_FAILURE);
+   585      }
+   586
+   587  #ifdef CONFIG_NXWM_KEYBOARD
+   588    // Create the keyboard device
+   589
+   590    if (!createKeyboard())
+   591      {
+   592        printf("nxwm_main: ERROR: Failed to create the keyboard\n");
+   593        testCleanUpAndExit(EXIT_FAILURE);
+   594      }
+   595  #endif
+   596
+   597  #ifdef CONFIG_NXWM_TOUCHSCREEN
+   598    // Create the touchscreen device
+   599
+   600    if (!createTouchScreen())
+   601      {
+   602        printf("nxwm_main ERROR: Failed to create the touchscreen\n");
+   603        testCleanUpAndExit(EXIT_FAILURE);
+   604      }
+   605  #endif
+   606
+   607  #ifdef CONFIG_NXWM_TOUCHSCREEN
+   608    // Create the calibration application and add it to the start window
+   609
+   610    if (!createCalibration())
+   611      {
+   612        printf("nxwm_main ERROR: Failed to create the calibration application\n");
+   613        testCleanUpAndExit(EXIT_FAILURE);
+   614      }
+   615  #endif
+   616
+   617  #ifdef CONFIG_NXWM_NXTERM
+   618    // Create the NxTerm application and add it to the start window
+   619
+   620    if (!createNxTerm())
+   621      {
+   622        printf("nxwm_main: ERROR: Failed to create the NxTerm application\n");
+   623        testCleanUpAndExit(EXIT_FAILURE);
+   624      }
+   625  #endif
+   626
+   627    // Create the hex calculator application and add it to the start window
+   628
+   629    if (!createHexCalculator())
+   630      {
+   631        printf("nxwm_main: ERROR: Failed to create the hex calculator application\n");
+   632        testCleanUpAndExit(EXIT_FAILURE);
+   633      }
+   634
+   635    if (!createClock())
+   636      {
+   637        printf("nxwm_main: ERROR: Failed to create the clock application\n");
+   638        testCleanUpAndExit(EXIT_FAILURE);
+   639      }
+   640
+   641    if (!createSysInfo())
+   642      {
+   643        printf("nxwm_main: ERROR: Failed to create the sysinfo application\n");
+   644        testCleanUpAndExit(EXIT_FAILURE);
+   645      }
+   646
+   647    if (!createSDCard())
+   648      {
+   649        printf("nxwm_main: ERROR: Failed to create the SD card application\n");
+   650        testCleanUpAndExit(EXIT_FAILURE);
+   651      }
+   652
+   653    if (!createUART2Terminal())
+   654      {
+   655        printf("nxwm_main: ERROR: Failed to create the UART2 application\n");
+   656        testCleanUpAndExit(EXIT_FAILURE);
+   657      }
+   658
+   659  #ifdef CONFIG_NXWM_NXTERM
+   660    if (!createNxTermTool())
+   661      {
+   662        printf("nxwm_main: ERROR: Failed to create the tools application\n");
+   663        testCleanUpAndExit(EXIT_FAILURE);
+   664      }
+   665  #endif
+   666
+   667  #ifdef CONFIG_NXWM_MEDIAPLAYER
+   668    // Create the media player application and add it to the start window
+   669
+   670    if (!createMediaPlayer())
+   671      {
+   672        printf("nxwm_main: ERROR: Failed to create the media player application\n");
+   673        testCleanUpAndExit(EXIT_FAILURE);
+   674      }
+   675  #endif
+   676
+   677    // Call CTaskBar::startWindowManager to start the display with applications in place.
+   678
+   679    if (!startWindowManager())
+   680      {
+   681        printf("nxwm_main: ERROR: Failed to start the window manager\n");
+   682        testCleanUpAndExit(EXIT_FAILURE);
+   683      }
+   684
+   685  #ifdef CONFIG_NXWM_TOUCHSCREEN
+   686  #ifdef CONFIG_NXWM_TOUCHSCREEN_CONFIGDATA
+   687    // There are two possibilities:  (1) We started the calibration earlier and now
+   688    // need to obtain the calibration data from the calibration process, or (2)
+   689    // We have already obtained stored calibration data in which case, the calibration
+   690    // process never ran.
+   691
+   692    if (!g_nxwmtest.calibrated)
+   693  #endif
+   694      {
+   695        // Since we started the touchscreen calibration program maximized, it will
+   696        // run immediately when we start the window manager.  There is no positive
+   697        // handshake to know when the touchscreen has been calibrated.  If we really
+   698        // want to know, we have to poll
+   699
+   700        while (!g_nxwmtest.touchscreen->isCalibrated())
+   701          {
+   702            sleep(2);
+   703          }
+   704
+   705        // Stop the calibration application from this thread.  Its worker can
+   706        // then be joined safely before the start window is restored.
+   707
+   708        if (g_nxwmtest.calibrationApp)
+   709          {
+   710            g_nxwmtest.taskbar->stopApplication(g_nxwmtest.calibrationApp);
+   711            g_nxwmtest.calibrationApp = (NxWM::IApplication *)0;
+   712          }
+   713
+   714        // This is how we would then recover the calibration data.  After the
+   715        // calibration application creates the calibration data, it hands it to
+   716        // the touchscreen driver.  After the touchscreen driver gets it, it will
+   717        // report isCalibrated() == true and then we can read the calibration data
+   718        // from the touchscreen driver.
+   719
+   720        if (!g_nxwmtest.touchscreen->getCalibrationData(g_nxwmtest.calibData))
+   721          {
+   722            printf("nxwm_main: ERROR: Failed to get calibration data from the touchscreen\n");
+   723          }
+   724        else
+   725          {
+   726  #if 0 // ifdef CONFIG_NXWM_TOUCHSCREEN_CONFIGDATA.  Done in CCalibration
+   727            // Save the new calibration data so that we do not have to do this
+   728            // again the next time we start up.
+   729
+   730            int ret = platform_setconfig(CONFIGDATA_TSCALIBRATION, 0,
+   731                                         (FAR const uint8_t *)&g_nxwmtest.calibData,
+   732                                         sizeof(struct NxWM::SCalibrationData));
+   733            if (ret != 0)
+   734              {
+   735                printf("nxwm_main: ERROR: Failed to save calibration data\n");
+   736              }
+   737  #endif
+   738            g_nxwmtest.calibrated = true;
+   739          }
+   740      }
+   741  #endif
+   742    for (;;)
+   743      {
+   744        sleep(1);
+   745      }
+   746  }
+=== ctaskbar.cxx (620-715, 1425-1630) ===
+ 620:       // Make the application the top application and redraw it
+ 621:
+ 622:       return redrawApplicationWindow(app);
+ 623:     }
+ 624:
+ 625:   return false;
+ 626: }
+ 627:
+ 628: /**
+ 629:  * Maximize an application by moving its window to the top of the hierarchy
+ 630:  * and re-drawing it.  If the application was already maximized, then this
+ 631:  * method is equivalent to topApplication().
+ 632:  *
+ 633:  * @param app.  The new application to add to the task bar
+ 634:  * @return true on success
+ 635:  */
+ 636:
+ 637: bool CTaskbar::maximizeApplication(IApplication *app)
+ 638: {
+ 639:   // Mark that the application is no longer minimized
+ 640:
+ 641:   app->setMinimized(false);
+ 642:
+ 643:   // Then bring the application to the top of the hierarchy
+ 644:
+ 645:   return topApplication(app);
+ 646: }
+ 647:
+ 648: /**
+ 649:  * Minimize an application by moving its window to the bottom of the and
+ 650:  * redrawing the next visible application.
+ 651:  *
+ 652:  * @param app.  The new application to add to the task bar
+ 653:  * @return true on success
+ 654:  */
+ 655:
+ 656: bool CTaskbar::minimizeApplication(IApplication *app)
+ 657: {
+ 658:   // Verify that the application is not already minimized
+ 659:
+ 660:   if (!app->isMinimized())
+ 661:     {
+ 662:       // No, then we are going to minimize it but disabling its components,
+ 663:       // marking it as minimized, then raising a new window to the top window.
+ 664:
+ 665:       app->setMinimized(true);
+ 666:       hideApplicationWindow(app);
+ 667:
+ 668:       // Re-draw the new top, non-minimized application
+ 669:
+ 670:       return redrawTopApplication();
+ 671:     }
+ 672:
+ 673:   return false;
+ 674: }
+ 675:
+ 676: /**
+ 677:  * Destroy an application.  Move its window to the bottom and remove its
+ 678:  * icon from the task bar.
+ 679:  *
+ 680:  * @param app.  The new application to remove from the task bar
+ 681:  * @return true on success
+ 682:  */
+ 683:
+ 684: bool CTaskbar::stopApplication(IApplication *app)
+ 685: {
+ 686:   // Make the application minimized and make sure that it is not the top
+ 687:   // application.
+ 688:
+ 689:   app->setMinimized(true);
+ 690:   if (app->isTopApplication())
+ 691:     {
+ 692:       app->setTopApplication(false);
+ 693:       m_topApp = (IApplication *)0;
+ 694:     }
+ 695:
+ 696:   // Hide the application window.  That will move the application to the
+ 697:   // bottom of the hiearachy.
+ 698:
+ 699:   hideApplicationWindow(app);
+ 700:
+ 701:   // Stop the application (whatever this means to the application).  We
+ 702:   // separate stopping from destroying to get the application a chance
+ 703:   // to put things in order before being destroyed.
+ 704:
+ 705:   app->stop();
+ 706:
+ 707:   // Find the application in the list of applications
+ 708:
+ 709:   for (int i = 0; i < m_slots.size(); i++)
+ 710:     {
+ 711:       // Is this it?
+ 712:
+ 713:       IApplication *candidate = m_slots.at(i).app;
+ 714:       if (candidate == app)
+ 715:         {
+1425:   // Every application provides a method to obtain its application window
+1426:
+1427:   resizeApplicationWindow(app);
+1428:   IApplicationWindow *appWindow = app->getWindow();
+1429:
+1430:   // Re-draw the application window toolbar
+1431:
+1432:   appWindow->redraw();
+1433:
+1434:   // And re-draw the application window itself
+1435:
+1436:   app->redraw();
+1437:   return true;
+1438: }
+1439:
+1440: /**
+1441:  * The application window is hidden (either it is minimized or it is
+1442:  * maximized, but not at the top of the hierarchy)
+1443:  *
+1444:  * @param app. The application to hide
+1445:  */
+1446:
+1447: void CTaskbar::hideApplicationWindow(IApplication *app)
+1448: {
+1449:   // The hidden window is certainly not the top application any longer
+1450:   // If it was before then redrawTopApplication() will pick a new one (rather
+1451:   // arbitrarily).
+1452:
+1453:   if (app->isTopApplication())
+1454:     {
+1455:       m_topApp = (IApplication *)0;
+1456:       app->setTopApplication(false);
+1457:     }
+1458:
+1459:   // We do not need to lower the application to the back.. the new top
+1460:   // window will be raised instead.
+1461:   //
+1462:   // So all that we really have to do is to make sure that all of the
+1463:   // components of the hidden window are inactive.
+1464:
+1465:   // Every application provides a method to obtain its application window
+1466:
+1467:   IApplicationWindow *appWindow = app->getWindow();
+1468:
+1469:   // Hide the application window toolbar
+1470:
+1471:   appWindow->hide();
+1472:
+1473:   // The hide the application window itself
+1474:
+1475:   app->hide();
+1476: }
+1477:
+1478: /**
+1479:  * Handle a widget action event.  For CImage, this is a mouse button pre-release event.
+1480:  *
+1481:  * @param e The event data.
+1482:  */
+1483:
+1484: void CTaskbar::resizeApplicationWindow(IApplication *app)
+1485: {
+1486:   if (!app || app->isFullScreen())
+1487:     {
+1488:       return;
+1489:     }
+1490:
+1491:   struct nxgl_size_s displaySize;
+1492:   getDisplaySize(displaySize);
+1493:
+1494:   nxgl_coord_t kbdH = m_kbdVisible ? CTouchKeyboard::KBD_HEIGHT : 0;
+1495:   struct nxgl_size_s targetSize;
+1496:
+1497: #if defined(CONFIG_NXWM_TASKBAR_TOP) || defined(CONFIG_NXWM_TASKBAR_BOTTOM)
+1498:   targetSize.w = displaySize.w - 2 * CONFIG_NXTK_BORDERWIDTH;
+1499:   targetSize.h = displaySize.h - CONFIG_NXWM_TASKBAR_WIDTH - kbdH -
+1500:                  CONFIG_NXWM_TOOLBAR_HEIGHT - 2 * CONFIG_NXTK_BORDERWIDTH;
+1501: #else
+1502:   targetSize.w = displaySize.w - CONFIG_NXWM_TASKBAR_WIDTH -
+1503:                  2 * CONFIG_NXTK_BORDERWIDTH;
+1504:   targetSize.h = displaySize.h - kbdH -
+1505:                  CONFIG_NXWM_TOOLBAR_HEIGHT - 2 * CONFIG_NXTK_BORDERWIDTH;
+1506: #endif
+1507:
+1508:   if (targetSize.h < 20)
+1509:     {
+1510:       targetSize.h = 20;
+1511:     }
+1512:
+1513:   IApplicationWindow *appWindow = app->getWindow();
+1514:   NXWidgets::INxWindow *win = appWindow->getWindow();
+1515:   struct nxgl_size_s oldSize;
+1516:   if (win->getSize(&oldSize) &&
+1517:       oldSize.w == targetSize.w &&
+1518:       oldSize.h == targetSize.h)
+1519:     {
+1520:       return;
+1521:     }
+1522:
+1523:   win->setSize(&targetSize);
+1524:
+1525:   for (int i = 0; i < 12; i++)
+1526:     {
+1527:       struct nxgl_size_s curSize;
+1528:       if (win->getSize(&curSize) &&
+1529:           curSize.w == targetSize.w &&
+1530:           curSize.h == targetSize.h)
+1531:         {
+1532:           break;
+1533:         }
+1534:
+1535:       usleep(5000);
+1536:     }
+1537:
+1538:   app->resize();
+1539: }
+1540:
+1541: void CTaskbar::toggleKeyboard(void)
+1542: {
+1543:   struct nxgl_size_s displaySize;
+1544:   getDisplaySize(displaySize);
+1545:
+1546:   if (!m_keyboard)
+1547:     {
+1548:       NXWidgets::CNxWindow *kbdWin = openRawWindow();
+1549:       if (!kbdWin)
+1550:         {
+1551:           return;
+1552:         }
+1553:
+1554:       m_keyboard = new CTouchKeyboard(this, kbdWin);
+1555:       if (!m_keyboard || !m_keyboard->create(displaySize))
+1556:         {
+1557:           delete m_keyboard;
+1558:           m_keyboard = (CTouchKeyboard *)0;
+1559:           return;
+1560:         }
+1561:     }
+1562:
+1563:   m_kbdVisible = !m_kbdVisible;
+1564:
+1565:   if (m_topApp && !m_topApp->isFullScreen())
+1566:     {
+1567:       resizeApplicationWindow(m_topApp);
+1568:
+1569:       if (m_kbdVisible)
+1570:         {
+1571:           m_keyboard->show(displaySize);
+1572:         }
+1573:       else
+1574:         {
+1575:           m_keyboard->hide();
+1576:         }
+1577:
+1578:       m_topApp->getWindow()->redraw();
+1579:       m_topApp->redraw();
+1580:       redrawTaskbarWindow();
+1581:     }
+1582:   else
+1583:     {
+1584:       if (m_kbdVisible)
+1585:         {
+1586:           m_keyboard->show(displaySize);
+1587:         }
+1588:       else
+1589:         {
+1590:           m_keyboard->hide();
+1591:         }
+1592:
+1593:       redrawBackgroundWindow();
+1594:       if (m_kbdVisible)
+1595:         {
+1596:           m_keyboard->redraw();
+1597:         }
+1598:
+1599:       redrawTaskbarWindow();
+1600:     }
+1601: }
+1602:
+1603: void CTaskbar::handleActionEvent(const NXWidgets::CWidgetEventArgs &e)
+1604: {
+1605:   if (m_kbdToggleBtn && m_kbdToggleBtn->isClicked())
+1606:     {
+1607:       toggleKeyboard();
+1608:       return;
+1609:     }
+1610:
+1611:   // Was a n ICON clicked?
+1612:
+1613:   for (int i = 0; i < m_slots.size(); i++)
+1614:     {
+1615:       // Is this it?
+1616:
+1617:       NXWidgets::CImage *image = m_slots.at(i).image;
+1618:       if (image->isClicked())
+1619:         {
+1620:           // Was the icon minimized
+1621:
+1622:           IApplication *app = m_slots.at(i).app;
+1623:           if (app->isMinimized())
+1624:             {
+1625:               // Maximize the application by moving its window to the top of
+1626:               // the hierarchy and re-drawing it.
+1627:
+1628:               maximizeApplication(app);
+1629:             }
+1630:
+=== cstartwindow.cxx (200-460) ===
+ 200:   for (int i = 0; i < m_slots.size(); i++)
+ 201:     {
+ 202:       NXWidgets::CImage *image = m_slots.at(i).image;
+ 203:       image->disableDrawing();
+ 204:       image->setRaisesEvents(false);
+ 205:     }
+ 206: }
+ 207:
+ 208: /**
+ 209:  * Redraw the entire window.  The application has been maximized or
+ 210:  * otherwise moved to the top of the hierarchy
+ 211:  */
+ 212:
+ 213: void CStartWindow::redraw(void)
+ 214: {
+ 215:   // Recover the NXTK window instance contained in the application window
+ 216:
+ 217:   NXWidgets::INxWindow *window = m_window->getWindow();
+ 218:
+ 219:   // Get the widget control associated with the NXTK window
+ 220:
+ 221:   NXWidgets::CWidgetControl *control =  window->getWidgetControl();
+ 222:
+ 223:   // Get the graphics port for drawing on the widget control
+ 224:
+ 225:   NXWidgets::CGraphicsPort *port = control->getGraphicsPort();
+ 226:
+ 227:   // Get the size of the application window
+ 228:
+ 229:   struct nxgl_size_s windowSize;
+ 230:   if (!window->getSize(&windowSize))
+ 231:     {
+ 232:       return;
+ 233:     }
+ 234:
+ 235:   // Fill the entire window with the background color
+ 236:
+ 237:   port->drawFilledRect(0, 0, windowSize.w, windowSize.h,
+ 238:                        CONFIG_NXWM_DEFAULT_BACKGROUNDCOLOR);
+ 239:
+ 240:   // Begin adding icons in the upper left corner
+ 241:
+ 242:   struct nxgl_point_s iconPos;
+ 243:   nxgl_coord_t horizontalSpacing = CONFIG_NXWM_STARTWINDOW_HSPACING;
+ 244:   nxgl_coord_t verticalSpacing = CONFIG_NXWM_STARTWINDOW_VSPACING;
+ 245:
+ 246:   if (horizontalSpacing < STARTWINDOW_MIN_SPACING)
+ 247:     {
+ 248:       horizontalSpacing = STARTWINDOW_MIN_SPACING;
+ 249:     }
+ 250:
+ 251:   if (verticalSpacing < STARTWINDOW_MIN_SPACING)
+ 252:     {
+ 253:       verticalSpacing = STARTWINDOW_MIN_SPACING;
+ 254:     }
+ 255:
+ 256:   iconPos.x = horizontalSpacing;
+ 257:   iconPos.y = verticalSpacing;
+ 258:
+ 259:   // Add each icon in the list of applications
+ 260:
+ 261:   for (int i = 0; i < m_slots.size(); i++)
+ 262:     {
+ 263:       // Get the icon associated with this application
+ 264:
+ 265:       NXWidgets::CImage *image = m_slots.at(i).image;
+ 266:
+ 267:       // Disable drawing of the icon image; disable events from the icon
+ 268:
+ 269:       image->disableDrawing();
+ 270:       image->setRaisesEvents(false);
+ 271:
+ 272:       // Get the size of the icon image
+ 273:
+ 274:       NXWidgets::CRect rect;
+ 275:       image->getPreferredDimensions(rect);
+ 276:
+ 277:       // Center the image in the region defined by the maximum icon size
+ 278:
+ 279:       struct nxgl_point_s imagePos;
+ 280:       imagePos.x = iconPos.x;
+ 281:       imagePos.y = iconPos.y;
+ 282:
+ 283:       if (rect.getWidth() < m_iconSize.w)
+ 284:         {
+ 285:           imagePos.x += ((m_iconSize.w - rect.getWidth()) >> 1);
+ 286:         }
+ 287:
+ 288:       if (rect.getHeight() < m_iconSize.h)
+ 289:         {
+ 290:           imagePos.y += ((m_iconSize.h - rect.getHeight()) >> 1);
+ 291:         }
+ 292:
+ 293:       // Set the position of the icon bitmap
+ 294:
+ 295:       image->moveTo(imagePos.x, imagePos.y);
+ 296:
+ 297:       // Then re-draw the icon at the new position
+ 298:
+ 299:       image->enableDrawing();
+ 300:       image->redraw();
+ 301:       image->setRaisesEvents(true);
+ 302:
+ 303:       // Advance the next icon position to the left
+ 304:
+ 305:       iconPos.x +=  m_iconSize.w + horizontalSpacing;
+ 306:
+ 307:       // If there is insufficient space on on this row for the next
+ 308:       // max-sized icon, then advance to the next row
+ 309:
+ 310:       if (iconPos.x + m_iconSize.w >= windowSize.w)
+ 311:         {
+ 312:           iconPos.x  = horizontalSpacing;
+ 313:           iconPos.y += m_iconSize.h + verticalSpacing;
+ 314:
+ 315:           // Don't try drawing past the bottom of the window
+ 316:
+ 317:           if (iconPos.y + m_iconSize.h > windowSize.h)
+ 318:             {
+ 319:               break;
+ 320:             }
+ 321:         }
+ 322:     }
+ 323: }
+ 324:
+ 325: /**
+ 326:  * Report of this is a "normal" window or a full screen window.  The
+ 327:  * primary purpose of this method is so that window manager will know
+ 328:  * whether or not it show draw the task bar.
+ 329:  *
+ 330:  * @return True if this is a full screen window.
+ 331:  */
+ 332:
+ 333: bool CStartWindow::isFullScreen(void) const
+ 334: {
+ 335:   return m_window->isFullScreen();
+ 336: }
+ 337:
+ 338: /**
+ 339:  * Add the application to the start window.  The general sequence is:
+ 340:  *
+ 341:  * 1. Call IApplicationFactory::create to a new instance of the application
+ 342:  * 2. Call CStartWindow::addApplication to add the application to the
+ 343:  *    start window.
+ 344:  *
+ 345:  * @param app.  The new application to add to the start window
+ 346:  * @return true on success
+ 347:  */
+ 348:
+ 349: bool CStartWindow::addApplication(IApplicationFactory *app)
+ 350: {
+ 351:   // Recover the NXTK window instance contained in the application window
+ 352:
+ 353:   NXWidgets::INxWindow *window = m_window->getWindow();
+ 354:
+ 355:   // Get the widget control associated with the NXTK window
+ 356:
+ 357:   NXWidgets::CWidgetControl *control =  window->getWidgetControl();
+ 358:
+ 359:   // Get the bitmap icon that goes with this application
+ 360:
+ 361:   NXWidgets::IBitmap *bitmap = app->getIcon();
+ 362:
+ 363:   // Create a CImage instance to manage the application icon
+ 364:
+ 365:   NXWidgets::CImage *image =
+ 366:     new NXWidgets::CImage(control, 0, 0, bitmap->getWidth(),
+ 367:                           bitmap->getHeight(), bitmap, 0);
+ 368:   if (!image)
+ 369:     {
+ 370:       return false;
+ 371:     }
+ 372:
+ 373:   // Configure the image, disabling drawing for now
+ 374:
+ 375:   image->setBorderless(true);
+ 376:   image->disableDrawing();
+ 377:
+ 378:   // Register to get events from the mouse clicks on the image
+ 379:
+ 380:   image->addWidgetEventHandler(this);
+ 381:
+ 382:   // Add the application to end of the list of applications managed by
+ 383:   // the start window
+ 384:
+ 385:   struct SStartWindowSlot slot;
+ 386:   slot.app   = app;
+ 387:   slot.image = image;
+ 388:   m_slots.push_back(slot);
+ 389:
+ 390:   // Re-calculate the icon bounding box
+ 391:
+ 392:   getIconBounds();
+ 393:   return true;
+ 394: }
+ 395:
+ 396: /**
+ 397:  * Called when the window minimize button is pressed.
+ 398:  */
+ 399:
+ 400: void CStartWindow::minimize(void)
+ 401: {
+ 402:   m_taskbar->minimizeApplication(static_cast<IApplication*>(this));
+ 403: }
+ 404:
+ 405: /**
+ 406:  * Called when the window minimize close is pressed.
+ 407:  */
+ 408:
+ 409: void CStartWindow::close(void)
+ 410: {
+ 411:   // Do nothing... you can't close the start window!!!
+ 412: }
+ 413:
+ 414: /**
+ 415:  * Calculate the icon bounding box
+ 416:  */
+ 417:
+ 418: void CStartWindow::getIconBounds(void)
+ 419: {
+ 420:   // Visit each icon
+ 421:
+ 422:   struct nxgl_size_s maxSize;
+ 423:   maxSize.w = 0;
+ 424:   maxSize.h = 0;
+ 425:
+ 426:   for (int i = 0; i < m_slots.size(); i++)
+ 427:     {
+ 428:       // Get the icon associated with this application
+ 429:
+ 430:       NXWidgets::CImage *image = m_slots.at(i).image;
+ 431:
+ 432:       // Get the size of the icon image
+ 433:
+ 434:       NXWidgets::CRect rect;
+ 435:       image->getPreferredDimensions(rect);
+ 436:
+ 437:       // Keep the maximum height and width
+ 438:
+ 439:       if (rect.getWidth() > maxSize.w)
+ 440:         {
+ 441:           maxSize.w = rect.getWidth() ;
+ 442:         }
+ 443:
+ 444:       if (rect.getHeight() > maxSize.h)
+ 445:         {
+ 446:           maxSize.h = rect.getHeight();
+ 447:         }
+ 448:     }
+ 449:
+ 450:   // And save the new maximum size
+ 451:
+ 452:   m_iconSize.w = maxSize.w;
+ 453:   m_iconSize.h = maxSize.h;
+ 454: }
+ 455:
+ 456: /**
+ 457:  * Stop all applications
+ 458:  */
+ 459:
+ 460: void CStartWindow::removeAllApplications(void)
+=== cimage / cwidgetcontrol diff ===
+fatal: ambiguous argument 'graphics/nxwm/src/cimage.cxx': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+=== ROMFS / autostart config & tools ===
+656:# CONFIG_ETC_ROMFS is not set
+3024:CONFIG_NSH_INITSCRIPT="init.d/rcS"
+genromfs not found
+/usr/bin/xxd
+nuttx/boards/arm/lpc17xx_40xx/open1788/src
+
+┌──(bg9211014🎃kali)-[~/lpc1788_workspace]
+└─$

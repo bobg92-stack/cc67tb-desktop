@@ -1,0 +1,867 @@
+(bg9211014🎃kali)-[~]
+└─$ cd /home/bg9211014/lpc1788_workspace && {
+  echo "=== fbui.h ==="
+  nl -ba apps_elf_ui/fbui.h
+  echo "=== launcher.c ==="
+  nl -ba apps_elf_ui/launcher.c
+  echo "=== launcher.elf relocs ==="
+  arm-none-eabi-readelf -r sdcard_pack/bin/launcher.elf
+  echo "=== ads7843e open/read/TS ==="
+  grep -n '\[TS\]\|ads7843e_open\|ads7843e_read\|ads7843e_poll\|nwaiters\|crefs' nuttx/drivers/input/ads7843e.c
+  nl -ba nuttx/drivers/input/ads7843e.c | sed -n '660,765p;1000,1135p'
+  echo "=== csdcard.cxx ==="
+  nl -ba apps/graphics/nxwm/src/csdcard.cxx | sed -n '250,335p'
+  echo "=== ctouchscreen ==="
+  grep -rn 'open(' apps/graphics/nxwm/src/ctouchscreen.cxx
+  nl -ba apps/graphics/nxwm/src/ctouchscreen.cxx | sed -n '100,220p'
+}
+=== fbui.h ===
+     1  #ifndef LPC1788_FBUI_H
+     2  #define LPC1788_FBUI_H
+     3  #include <nuttx/config.h>
+     4  #include <nuttx/video/fb.h>
+     5  #include <nuttx/input/touchscreen.h>
+     6  #include <stdint.h>
+     7  #include <stdbool.h>
+     8  #include <stdlib.h>
+     9  #include <string.h>
+    10  #include <stdio.h>
+    11  #include <unistd.h>
+    12  #include <fcntl.h>
+    13  #include <errno.h>
+    14  #include <sys/ioctl.h>
+    15
+    16  #define LCD_W 480
+    17  #define LCD_H 272
+    18  #define RGB565(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
+    19  #define COL_BG      RGB565(12, 16, 28)
+    20  #define COL_CARD    RGB565(22, 30, 48)
+    21  #define COL_BORDER  RGB565(45, 62, 92)
+    22  #define COL_HDR     RGB565(18, 25, 42)
+    23  #define COL_TEXT    RGB565(236, 242, 255)
+    24  #define COL_MUTED   RGB565(138, 154, 184)
+    25  #define COL_BLUE    RGB565(56, 145, 255)
+    26  #define COL_CYAN    RGB565(34, 211, 238)
+    27  #define COL_GREEN   RGB565(34, 197, 94)
+    28  #define COL_AMBER   RGB565(245, 158, 11)
+    29  #define COL_RED     RGB565(239, 68, 68)
+    30  #define COL_PURPLE  RGB565(168, 85, 247)
+    31  #define COL_SKY     RGB565(32, 110, 198)
+    32  #define COL_EARTH   RGB565(126, 74, 34)
+    33
+    34  typedef struct {
+    35    int fbfd, tsfd, w, h, stride_px;
+    36    uint16_t *vram, *back;
+    37    int tx, ty;
+    38    bool tdown, tclick;
+    39  } fbui_t;
+    40
+    41  typedef struct {
+    42    int x, y, w, h;
+    43    const char *label;
+    44    uint16_t bg, fg;
+    45  } fbui_btn_t;
+    46
+    47  static const uint8_t g_font5x7[64][5] = {
+    48    {0x00,0x00,0x00,0x00,0x00},{0x00,0x00,0x5F,0x00,0x00},{0x00,0x07,0x00,0x07,0x00},{0x14,0x7F,0x14,0x7F,0x14},
+    49    {0x24,0x2A,0x7F,0x2A,0x12},{0x23,0x13,0x08,0x64,0x62},{0x36,0x49,0x55,0x22,0x50},{0x00,0x05,0x03,0x00,0x00},
+    50    {0x00,0x1C,0x22,0x41,0x00},{0x00,0x41,0x22,0x1C,0x00},{0x14,0x08,0x3E,0x08,0x14},{0x08,0x08,0x3E,0x08,0x08},
+    51    {0x00,0x50,0x30,0x00,0x00},{0x08,0x08,0x08,0x08,0x08},{0x00,0x60,0x60,0x00,0x00},{0x20,0x10,0x08,0x04,0x02},
+    52    {0x3E,0x51,0x49,0x45,0x3E},{0x00,0x42,0x7F,0x40,0x00},{0x42,0x61,0x51,0x49,0x46},{0x21,0x41,0x45,0x4B,0x31},
+    53    {0x18,0x14,0x12,0x7F,0x10},{0x27,0x45,0x45,0x45,0x39},{0x3C,0x4A,0x49,0x49,0x30},{0x01,0x71,0x09,0x05,0x03},
+    54    {0x36,0x49,0x49,0x49,0x36},{0x06,0x49,0x49,0x29,0x1E},{0x00,0x36,0x36,0x00,0x00},{0x00,0x56,0x36,0x00,0x00},
+    55    {0x08,0x14,0x22,0x41,0x00},{0x14,0x14,0x14,0x14,0x14},{0x00,0x41,0x22,0x14,0x08},{0x02,0x01,0x51,0x09,0x06},
+    56    {0x32,0x49,0x79,0x41,0x3E},{0x7E,0x11,0x11,0x11,0x7E},{0x7F,0x49,0x49,0x49,0x36},{0x3E,0x41,0x41,0x41,0x22},
+    57    {0x7F,0x41,0x41,0x22,0x1C},{0x7F,0x49,0x49,0x49,0x41},{0x7F,0x09,0x09,0x09,0x01},{0x3E,0x41,0x49,0x49,0x7A},
+    58    {0x7F,0x08,0x08,0x08,0x7F},{0x00,0x41,0x7F,0x41,0x00},{0x20,0x40,0x41,0x3F,0x01},{0x7F,0x08,0x14,0x22,0x41},
+    59    {0x7F,0x40,0x40,0x40,0x40},{0x7F,0x02,0x0C,0x02,0x7F},{0x7F,0x04,0x08,0x10,0x7F},{0x3E,0x41,0x41,0x41,0x3E},
+    60    {0x7F,0x09,0x09,0x09,0x06},{0x3E,0x41,0x51,0x21,0x5E},{0x7F,0x09,0x19,0x29,0x46},{0x46,0x49,0x49,0x49,0x31},
+    61    {0x01,0x01,0x7F,0x01,0x01},{0x3F,0x40,0x40,0x40,0x3F},{0x1F,0x20,0x40,0x20,0x1F},{0x3F,0x40,0x38,0x40,0x3F},
+    62    {0x63,0x14,0x08,0x14,0x63},{0x07,0x08,0x70,0x08,0x07},{0x61,0x51,0x49,0x45,0x43},{0x00,0x7F,0x41,0x41,0x00},
+    63    {0x02,0x04,0x08,0x10,0x20},{0x00,0x41,0x41,0x7F,0x00},{0x04,0x02,0x01,0x02,0x04},{0x40,0x40,0x40,0x40,0x40}
+    64  };
+    65
+    66  static inline int fbui_init(fbui_t *ui) {
+    67    struct fb_videoinfo_s vi; struct fb_planeinfo_s pi; int fl;
+    68    memset(ui, 0, sizeof(*ui)); ui->fbfd = -1; ui->tsfd = -1;
+    69    ui->fbfd = open("/dev/fb0", O_RDWR); if (ui->fbfd < 0) return -1;
+    70    if (ioctl(ui->fbfd, FBIOGET_VIDEOINFO, (unsigned long)&vi) < 0 ||
+    71        ioctl(ui->fbfd, FBIOGET_PLANEINFO, (unsigned long)&pi) < 0) { close(ui->fbfd); return -1; }
+    72    ui->w = vi.xres > 0 ? vi.xres : LCD_W; ui->h = vi.yres > 0 ? vi.yres : LCD_H;
+    73    ui->stride_px = pi.stride / 2; ui->vram = (uint16_t *)pi.fbmem;
+    74    ui->back = (uint16_t *)malloc((size_t)ui->w * ui->h * sizeof(uint16_t));
+    75    if (!ui->back) { close(ui->fbfd); return -1; }
+    76    ui->tsfd = open("/dev/input0", O_RDONLY | O_NONBLOCK);
+    77    if (ui->tsfd >= 0) { struct touch_sample_s dm; usleep(120000); while (read(ui->tsfd, &dm, sizeof(dm)) == (ssize_t)sizeof(dm)) {} }
+    78    return 0;
+    79  }
+    80  static inline void fbui_close(fbui_t *ui) {
+    81    if (ui->tsfd >= 0) { close(ui->tsfd); ui->tsfd = -1; }
+    82    if (ui->back) { free(ui->back); ui->back = NULL; }
+    83    if (ui->fbfd >= 0) { close(ui->fbfd); ui->fbfd = -1; }
+    84  }
+    85  static inline void fbui_clear(fbui_t *ui, uint16_t col) {
+    86    int n = ui->w * ui->h; for (int i = 0; i < n; i++) ui->back[i] = col;
+    87  }
+    88  static inline void fbui_pix(fbui_t *ui, int x, int y, uint16_t col) {
+    89    if ((unsigned)x < (unsigned)ui->w && (unsigned)y < (unsigned)ui->h) ui->back[y * ui->w + x] = col;
+    90  }
+    91  static inline void fbui_rect(fbui_t *ui, int x, int y, int w, int h, uint16_t col) {
+    92    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > ui->w ? ui->w : x + w, y1 = y + h > ui->h ? ui->h : y + h;
+    93    for (int yy = y0; yy < y1; yy++) { uint16_t *r = &ui->back[yy * ui->w]; for (int xx = x0; xx < x1; xx++) r[xx] = col; }
+    94  }
+    95  static inline void fbui_box(fbui_t *ui, int x, int y, int w, int h, uint16_t bg, uint16_t bd) {
+    96    fbui_rect(ui, x, y, w, h, bg); fbui_rect(ui, x, y, w, 1, bd); fbui_rect(ui, x, y + h - 1, w, 1, bd);
+    97    fbui_rect(ui, x, y, 1, h, bd); fbui_rect(ui, x + w - 1, y, 1, h, bd);
+    98  }
+    99  static inline void fbui_line(fbui_t *ui, int x0, int y0, int x1, int y1, uint16_t col) {
+   100    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1, err = dx + dy;
+   101    for (;;) {
+   102      fbui_pix(ui, x0, y0, col); if (x0 == x1 && y0 == y1) break;
+   103      int e2 = 2 * err; if (e2 >= dy) { err += dy; x0 += sx; } if (e2 <= dx) { err += dx; y0 += sy; }
+   104    }
+   105  }
+   106  static inline void fbui_circle(fbui_t *ui, int cx, int cy, int r, uint16_t col, bool fill) {
+   107    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
+   108      int d2 = x * x + y * y;
+   109      if (fill ? (d2 <= r * r) : (d2 <= r * r && d2 >= (r - 1) * (r - 1))) fbui_pix(ui, cx + x, cy + y, col);
+   110    }
+   111  }
+   112  static inline void fbui_char(fbui_t *ui, int x, int y, char c, uint16_t col, int sc) {
+   113    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+   114    if (c < 0x20 || c > 0x5F) c = '?';
+   115    const uint8_t *g = g_font5x7[c - 0x20];
+   116    for (int ci = 0; ci < 5; ci++) for (int ri = 0; ri < 7; ri++) if (g[ci] & (1u << ri)) {
+   117      if (sc <= 1) fbui_pix(ui, x + ci, y + ri, col);
+   118      else fbui_rect(ui, x + ci * sc, y + ri * sc, sc, sc, col);
+   119    }
+   120  }
+   121  static inline void fbui_text(fbui_t *ui, int x, int y, const char *s, uint16_t col, int sc) {
+   122    while (*s) { fbui_char(ui, x, y, *s++, col, sc); x += 6 * sc; }
+   123  }
+   124  static inline void fbui_btn(fbui_t *ui, const fbui_btn_t *b) {
+   125    int tw = (int)strlen(b->label) * 6;
+   126    fbui_box(ui, b->x, b->y, b->w, b->h, b->bg, COL_BORDER);
+   127    fbui_text(ui, b->x + (b->w - tw) / 2, b->y + (b->h - 7) / 2, b->label, b->fg, 1);
+   128  }
+   129  static inline bool fbui_hit(const fbui_t *ui, const fbui_btn_t *b) {
+   130    return ui->tclick && ui->tx >= b->x && ui->tx < b->x + b->w && ui->ty >= b->y && ui->ty < b->y + b->h;
+   131  }
+   132  static inline void fbui_header(fbui_t *ui, const char *t, const char *sub) {
+   133    fbui_rect(ui, 0, 0, ui->w, 30, COL_HDR); fbui_rect(ui, 0, 30, ui->w, 1, COL_BORDER);
+   134    fbui_text(ui, 10, 7, t, COL_CYAN, 2);
+   135    if (sub) fbui_text(ui, 238, 12, sub, COL_MUTED, 1);
+   136    fbui_btn_t ex = { ui->w - 58, 4, 52, 22, "EXIT", COL_RED, COL_TEXT }; fbui_btn(ui, &ex);
+   137  }
+   138  static inline bool fbui_exit_hit(const fbui_t *ui) {
+   139    fbui_btn_t ex = { ui->w - 58, 4, 52, 22, "EXIT", COL_RED, COL_TEXT }; return fbui_hit(ui, &ex);
+   140  }
+   141  static inline void fbui_present(fbui_t *ui) {
+   142    if (ui->stride_px == ui->w) memcpy(ui->vram, ui->back, (size_t)ui->w * ui->h * 2);
+   143    else for (int y = 0; y < ui->h; y++) memcpy(&ui->vram[y * ui->stride_px], &ui->back[y * ui->w], (size_t)ui->w * 2);
+   144  }
+   145  static inline int fbui_poll(fbui_t *ui)
+   146  {
+   147    struct touch_sample_s ts;
+   148    bool prev = ui->tdown;
+   149    bool got_up_pos = false;
+   150    int rawx = 0, rawy = 0;
+   151    ui->tclick = false;
+   152
+   153    if (ui->tsfd >= 0)
+   154      {
+   155        while (read(ui->tsfd, &ts, sizeof(ts)) == (ssize_t)sizeof(ts))
+   156          {
+   157            uint8_t fl = ts.point[0].flags;
+   158            if ((fl & TOUCH_POS_VALID) && (fl & (TOUCH_DOWN | TOUCH_MOVE | TOUCH_UP)))
+   159              {
+   160                rawx = ts.point[0].x;
+   161                rawy = ts.point[0].y;
+   162                int rx = ((rawx - 240) * ui->w) / 3610;
+   163                int ry = ((rawy - 240) * ui->h) / 3610;
+   164                if (rx < 0) rx = 0;
+   165                if (rx >= ui->w) rx = ui->w - 1;
+   166                if (ry < 0) ry = 0;
+   167                if (ry >= ui->h) ry = ui->h - 1;
+   168                ui->tx = rx;
+   169                ui->ty = ry;
+   170                if (fl & (TOUCH_DOWN | TOUCH_MOVE))
+   171                  {
+   172                    ui->tdown = true;
+   173                  }
+   174                else
+   175                  {
+   176                    if (!prev && !ui->tdown) got_up_pos = true;
+   177                    ui->tdown = false;
+   178                  }
+   179              }
+   180            else if (fl & TOUCH_UP)
+   181              {
+   182                ui->tdown = false;
+   183              }
+   184          }
+   185      }
+   186
+   187    if ((!prev && ui->tdown) || got_up_pos)
+   188      {
+   189        char dbg[48];
+   190        int n;
+   191        ui->tclick = true;
+   192        n = snprintf(dbg, sizeof(dbg), "[TS] raw=(%d,%d)->(%d,%d)\r\n",
+   193                     rawx, rawy, ui->tx, ui->ty);
+   194        if (n > 0) write(STDOUT_FILENO, dbg, (size_t)n);
+   195      }
+   196    return 0;
+   197  }
+   198  #endif
+=== launcher.c ===
+     1  #include "fbui.h"
+     2  #include <spawn.h>
+     3  #include <sys/wait.h>
+     4  typedef struct { const char *t, *s, *p; uint16_t c; } tile_t;
+     5  static const tile_t g_apps[] = {
+     6    {"SENSORS","LM75+MMA+ADC","/mnt/sdcard/bin/sensors.elf",COL_GREEN},
+     7    {"SCOPE","480PX ADC0","/mnt/sdcard/bin/scope.elf",COL_CYAN},
+     8    {"LEVEL","2D BUBBLE","/mnt/sdcard/bin/level.elf",COL_BLUE},
+     9    {"HORIZON","PITCH+ROLL","/mnt/sdcard/bin/horizon.elf",COL_AMBER},
+    10    {"I2C SCAN","BUS MATRIX","/mnt/sdcard/bin/i2cscan.elf",COL_PURPLE},
+    11    {"CAN SNIF","CAN1 /DEV","/mnt/sdcard/bin/cansniff.elf",COL_BLUE},
+    12    {"FILES","SD + USB","/mnt/sdcard/bin/files.elf",COL_CYAN},
+    13    {"USB HOST","J22 HID+MSC","/mnt/sdcard/bin/usbinfo.elf",COL_GREEN},
+    14    {"CLOCK","RTC0+STOPW","/mnt/sdcard/bin/clock.elf",COL_AMBER},
+    15    {"GPIO IO","PCA9532 LED","/mnt/sdcard/bin/gpiotest.elf",COL_PURPLE},
+    16    {"NET ETH0","IP + LINK","/mnt/sdcard/bin/netinfo.elf",COL_BLUE},
+    17    {"UART2 RS","TTYS1 TERM","/mnt/sdcard/bin/uartmon.elf",COL_CYAN},
+    18    {"EEPROM","24LC64 HEX","/mnt/sdcard/bin/eeprom.elf",COL_AMBER},
+    19    {"PAINT","TOUCH DRAW","/mnt/sdcard/bin/paint.elf",COL_GREEN},
+    20    {"SYS INFO","HEAP + SD","/mnt/sdcard/bin/sysinfo.elf",COL_RED},
+    21    {"TEMP LOG","CSV LOGGER","/mnt/sdcard/bin/templog.elf",COL_GREEN},
+    22    {"MEM TEST","32MB SDRAM","/mnt/sdcard/bin/memtest.elf",COL_AMBER},
+    23    {"COREMARK","CPU BENCH","/mnt/sdcard/bin/coremark.elf",COL_RED},
+    24    {"WAV PLAY","DAC0 CHIME","/mnt/sdcard/bin/playwav.elf",COL_PURPLE},
+    25    {"SYNTH","TONE GEN","/mnt/sdcard/bin/synth.elf",COL_BLUE},
+    26    {"TETRIS","TOUCH GAME","/mnt/sdcard/bin/tetris.elf",COL_CYAN},
+    27    {"SNAKE","TOUCH GAME","/mnt/sdcard/bin/snake.elf",COL_GREEN},
+    28    {"CRYPTO","FNV1A HASH","/mnt/sdcard/bin/crypto.elf",COL_PURPLE},
+    29  };
+    30  #define N_APPS ((int)(sizeof(g_apps)/sizeof(g_apps[0])))
+    31  int main(void) {
+    32    fbui_t ui; int page = 0, pages = (N_APPS + 11) / 12;
+    33    if (fbui_init(&ui) < 0) return 1;
+    34    for (;;) {
+    35      int k = fbui_poll(&ui); if (k == 'q' || k == 27 || fbui_exit_hit(&ui)) break;
+    36      fbui_btn_t bp = {12, 242, 84, 24, "< PREV", COL_CARD, COL_TEXT};
+    37      fbui_btn_t bn = {384, 242, 84, 24, "NEXT >", COL_CARD, COL_TEXT};
+    38      if ((fbui_hit(&ui, &bp) || k == 'p') && page > 0) page--;
+    39      if ((fbui_hit(&ui, &bn) || k == 'n') && page + 1 < pages) page++;
+    40      fbui_clear(&ui, COL_BG); fbui_header(&ui, "LPC1788 ELF UI", "32MB SDRAM EXEC");
+    41      int st = page * 12;
+    42      for (int s = 0; s < 12 && st + s < N_APPS; s++) {
+    43        int i = st + s, x = 12 + (s % 4) * 116, y = 38 + (s / 4) * 66;
+    44        fbui_btn_t b = {x, y, 108, 58, "", COL_CARD, COL_TEXT};
+    45        fbui_box(&ui, x, y, 108, 58, COL_CARD, g_apps[i].c);
+    46        fbui_rect(&ui, x + 1, y + 1, 106, 5, g_apps[i].c);
+    47        fbui_text(&ui, x + 8, y + 14, g_apps[i].t, COL_TEXT, 1);
+    48        fbui_text(&ui, x + 8, y + 32, g_apps[i].s, COL_MUTED, 1);
+    49        if (fbui_hit(&ui, &b)) {
+    50          pid_t pid = -1; char *const av[] = {(char *)g_apps[i].p, NULL}; int status = 0;
+    51          fbui_close(&ui);
+    52          if (posix_spawn(&pid, g_apps[i].p, NULL, NULL, av, NULL) == 0 && pid > 0) waitpid(pid, &status, 0);
+    53          if (fbui_init(&ui) < 0) return 1;
+    54          break;
+    55        }
+    56      }
+    57      char pt[32]; snprintf(pt, sizeof(pt), "PAGE %d/%d (%d APPS)", page + 1, pages, N_APPS);
+    58      fbui_btn(&ui, &bp); fbui_text(&ui, 174, 250, pt, COL_MUTED, 1); fbui_btn(&ui, &bn);
+    59      fbui_present(&ui); usleep(30000);
+    60    }
+    61    fbui_close(&ui); return 0;
+    62  }
+=== launcher.elf relocs ===
+
+Relocation section '.rel.text' at offset 0x1274 contains 38 entries:
+ Offset     Info    Type            Sym.Value  Sym. Name
+000002d0  00000f02 R_ARM_ABS32       000005d7   fbui_init
+000002d4  00000e02 R_ARM_ABS32       000005a5   fbui_hit
+000002d8  00000202 R_ARM_ABS32       00000000   .rodata
+000002dc  00000902 R_ARM_ABS32       00000461   fbui_rect
+000002e0  00000202 R_ARM_ABS32       00000000   .rodata
+000002e4  00000b02 R_ARM_ABS32       000004ff   fbui_text
+000002e8  00000202 R_ARM_ABS32       00000000   .rodata
+000002ec  00000202 R_ARM_ABS32       00000000   .rodata
+000002f4  00001202 R_ARM_ABS32       000006ad   fbui_btn
+000002f8  00000202 R_ARM_ABS32       00000000   .rodata
+000002fc  00000a02 R_ARM_ABS32       000004a9   fbui_box
+00000300  00000202 R_ARM_ABS32       00000000   .rodata
+00000304  00002902 R_ARM_ABS32       00000000   close
+00000308  00002a02 R_ARM_ABS32       00000000   free
+0000030c  00002202 R_ARM_ABS32       00000000   posix_spawn
+00000310  00001c02 R_ARM_ABS32       00000000   waitpid
+00000434  00000202 R_ARM_ABS32       00000000   .rodata
+00000438  00001e02 R_ARM_ABS32       00000000   snprintf
+0000043c  00002302 R_ARM_ABS32       00000000   write
+00000440  00002402 R_ARM_ABS32       00000000   read
+00000444  00000202 R_ARM_ABS32       00000000   .rodata
+00000448  00001202 R_ARM_ABS32       000006ad   fbui_btn
+0000044c  00000b02 R_ARM_ABS32       000004ff   fbui_text
+00000450  00002002 R_ARM_ABS32       00000000   memcpy
+00000454  00001f02 R_ARM_ABS32       00000000   usleep
+00000458  00002902 R_ARM_ABS32       00000000   close
+0000045c  00002a02 R_ARM_ABS32       00000000   free
+000005a0  00000202 R_ARM_ABS32       00000000   .rodata
+00000684  00002502 R_ARM_ABS32       00000000   memset
+00000688  00000202 R_ARM_ABS32       00000000   .rodata
+0000068c  00002802 R_ARM_ABS32       00000000   open
+00000690  00001d02 R_ARM_ABS32       00000000   ioctl
+00000694  00002902 R_ARM_ABS32       00000000   close
+00000698  00002102 R_ARM_ABS32       00000000   malloc
+0000069c  00000202 R_ARM_ABS32       00000000   .rodata
+000006a4  00001f02 R_ARM_ABS32       00000000   usleep
+000006a8  00002402 R_ARM_ABS32       00000000   read
+00000708  00002702 R_ARM_ABS32       00000000   strlen
+
+Relocation section '.rel.rodata' at offset 0x13a4 contains 71 entries:
+ Offset     Info    Type            Sym.Value  Sym. Name
+000005dc  00000202 R_ARM_ABS32       00000000   .rodata
+000005f4  00000202 R_ARM_ABS32       00000000   .rodata
+000005fc  00000202 R_ARM_ABS32       00000000   .rodata
+00000600  00000202 R_ARM_ABS32       00000000   .rodata
+00000604  00000202 R_ARM_ABS32       00000000   .rodata
+0000060c  00000202 R_ARM_ABS32       00000000   .rodata
+00000610  00000202 R_ARM_ABS32       00000000   .rodata
+00000614  00000202 R_ARM_ABS32       00000000   .rodata
+0000061c  00000202 R_ARM_ABS32       00000000   .rodata
+00000620  00000202 R_ARM_ABS32       00000000   .rodata
+00000624  00000202 R_ARM_ABS32       00000000   .rodata
+0000062c  00000202 R_ARM_ABS32       00000000   .rodata
+00000630  00000202 R_ARM_ABS32       00000000   .rodata
+00000634  00000202 R_ARM_ABS32       00000000   .rodata
+0000063c  00000202 R_ARM_ABS32       00000000   .rodata
+00000640  00000202 R_ARM_ABS32       00000000   .rodata
+00000644  00000202 R_ARM_ABS32       00000000   .rodata
+0000064c  00000202 R_ARM_ABS32       00000000   .rodata
+00000650  00000202 R_ARM_ABS32       00000000   .rodata
+00000654  00000202 R_ARM_ABS32       00000000   .rodata
+0000065c  00000202 R_ARM_ABS32       00000000   .rodata
+00000660  00000202 R_ARM_ABS32       00000000   .rodata
+00000664  00000202 R_ARM_ABS32       00000000   .rodata
+0000066c  00000202 R_ARM_ABS32       00000000   .rodata
+00000670  00000202 R_ARM_ABS32       00000000   .rodata
+00000674  00000202 R_ARM_ABS32       00000000   .rodata
+0000067c  00000202 R_ARM_ABS32       00000000   .rodata
+00000680  00000202 R_ARM_ABS32       00000000   .rodata
+00000684  00000202 R_ARM_ABS32       00000000   .rodata
+0000068c  00000202 R_ARM_ABS32       00000000   .rodata
+00000690  00000202 R_ARM_ABS32       00000000   .rodata
+00000694  00000202 R_ARM_ABS32       00000000   .rodata
+0000069c  00000202 R_ARM_ABS32       00000000   .rodata
+000006a0  00000202 R_ARM_ABS32       00000000   .rodata
+000006a4  00000202 R_ARM_ABS32       00000000   .rodata
+000006ac  00000202 R_ARM_ABS32       00000000   .rodata
+000006b0  00000202 R_ARM_ABS32       00000000   .rodata
+000006b4  00000202 R_ARM_ABS32       00000000   .rodata
+000006bc  00000202 R_ARM_ABS32       00000000   .rodata
+000006c0  00000202 R_ARM_ABS32       00000000   .rodata
+000006c4  00000202 R_ARM_ABS32       00000000   .rodata
+000006cc  00000202 R_ARM_ABS32       00000000   .rodata
+000006d0  00000202 R_ARM_ABS32       00000000   .rodata
+000006d4  00000202 R_ARM_ABS32       00000000   .rodata
+000006dc  00000202 R_ARM_ABS32       00000000   .rodata
+000006e0  00000202 R_ARM_ABS32       00000000   .rodata
+000006e4  00000202 R_ARM_ABS32       00000000   .rodata
+000006ec  00000202 R_ARM_ABS32       00000000   .rodata
+000006f0  00000202 R_ARM_ABS32       00000000   .rodata
+000006f4  00000202 R_ARM_ABS32       00000000   .rodata
+000006fc  00000202 R_ARM_ABS32       00000000   .rodata
+00000700  00000202 R_ARM_ABS32       00000000   .rodata
+00000704  00000202 R_ARM_ABS32       00000000   .rodata
+0000070c  00000202 R_ARM_ABS32       00000000   .rodata
+00000710  00000202 R_ARM_ABS32       00000000   .rodata
+00000714  00000202 R_ARM_ABS32       00000000   .rodata
+0000071c  00000202 R_ARM_ABS32       00000000   .rodata
+00000720  00000202 R_ARM_ABS32       00000000   .rodata
+00000724  00000202 R_ARM_ABS32       00000000   .rodata
+0000072c  00000202 R_ARM_ABS32       00000000   .rodata
+00000730  00000202 R_ARM_ABS32       00000000   .rodata
+00000734  00000202 R_ARM_ABS32       00000000   .rodata
+0000073c  00000202 R_ARM_ABS32       00000000   .rodata
+00000740  00000202 R_ARM_ABS32       00000000   .rodata
+00000744  00000202 R_ARM_ABS32       00000000   .rodata
+0000074c  00000202 R_ARM_ABS32       00000000   .rodata
+00000750  00000202 R_ARM_ABS32       00000000   .rodata
+00000754  00000202 R_ARM_ABS32       00000000   .rodata
+0000075c  00000202 R_ARM_ABS32       00000000   .rodata
+00000760  00000202 R_ARM_ABS32       00000000   .rodata
+00000764  00000202 R_ARM_ABS32       00000000   .rodata
+=== ads7843e open/read/TS ===
+105:static int  ads7843e_open(FAR struct file *filep);
+107:static ssize_t ads7843e_read(FAR struct file *filep, FAR char *buffer,
+111:static int  ads7843e_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+122:  ads7843e_open,    /* open */
+124:  ads7843e_read,    /* read */
+130:  ads7843e_poll     /* poll */
+361:  if (priv->nwaiters > 0)
+461:      priv->nwaiters++;
+463:      priv->nwaiters--;
+823: * Name: ads7843e_open
+826:static int ads7843e_open(FAR struct file *filep)
+851:  tmp = priv->crefs + 1;
+866:  priv->crefs = tmp;
+907:  if (priv->crefs >= 1)
+909:      priv->crefs--;
+919: * Name: ads7843e_read
+922:static ssize_t ads7843e_read(FAR struct file *filep, FAR char *buffer,
+1112: * Name: ads7843e_poll
+1115:static int ads7843e_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+   660         * cannot handle this pen down event. We will have to discard it.  That
+   661         * should be okay because we will set the timer to sample again
+   662         * later.
+   663         */
+   664
+   665        wd_start(&priv->wdog, ADS7843E_WDOG_DELAY,
+   666                 ads7843e_wdog, (wdparm_t)priv);
+   667        goto ignored;
+   668      }
+   669    else
+   670      {
+   671        /* Handle pen down events.  First, sample positional values. NOTE:
+   672         * that these commands have the side-effect of disabling the PENIRQ.
+   673         */
+   674
+   675        if (config->xplate_resistance != 0)
+   676          {
+   677  #ifdef CONFIG_ADS7843E_SWAPXY
+   678            x = rawy;
+   679            y = rawx;
+   680  #else
+   681            x = rawx;
+   682            y = rawy;
+   683  #endif
+   684          }
+   685        else
+   686          {
+   687  #ifdef CONFIG_ADS7843E_SWAPXY
+   688            x = ads7843e_sendcmd(priv, ADS7843_CMD_YPOSITION);
+   689            y = ads7843e_sendcmd(priv, ADS7843_CMD_XPOSITION);
+   690  #else
+   691            x = ads7843e_sendcmd(priv, ADS7843_CMD_XPOSITION);
+   692            y = ads7843e_sendcmd(priv, ADS7843_CMD_YPOSITION);
+   693  #endif
+   694          }
+   695
+   696        add_ui_randomness((x << 16) | y);
+   697
+   698        /* Perform a thresholding operation so that the results will be more
+   699         * stable.  If the difference from the last sample is small, then
+   700         * ignore the event.  REVISIT:  Should a large change in pressure also
+   701         * generate a event?
+   702         */
+   703
+   704        xdiff = x > priv->threshx ?
+   705          (x - priv->threshx) :
+   706          (priv->threshx - x);
+   707        ydiff = y > priv->threshy ?
+   708          (y - priv->threshy) :
+   709          (priv->threshy - y);
+   710
+   711        /* Continue to sample the position while the pen is down */
+   712
+   713        wd_start(&priv->wdog, ADS7843E_WDOG_DELAY,
+   714                 ads7843e_wdog, (wdparm_t)priv);
+   715
+   716        /* Check the thresholds.  Bail if there is no significant difference */
+   717
+   718        if (xdiff < CONFIG_ADS7843E_THRESHX && ydiff < CONFIG_ADS7843E_THRESHY)
+   719          {
+   720            /* Little or no change in either direction ... don't report
+   721             * anything.
+   722             */
+   723
+   724            goto ignored;
+   725          }
+   726
+   727        /* When we see a big difference, snap to the new x/y thresholds */
+   728
+   729        priv->threshx       = x;
+   730        priv->threshy       = y;
+   731
+   732        /* Update the x/y position in the sample data */
+   733
+   734        priv->sample.x      = priv->threshx;
+   735        priv->sample.y      = priv->threshy;
+   736
+   737        /* Commit positional and pressure validity together */
+   738
+   739        priv->sample.pressure       = pressure;
+   740        priv->sample.pressure_valid = pressure_valid;
+   741        priv->sample.valid          = true;
+   742
+   743        /* If this is the first (acknowledged) pen down report, then report
+   744         * this as the first contact.  If contact == CONTACT_DOWN, it will be
+   745         * set to set to CONTACT_MOVE after the contact is first sampled.
+   746         */
+   747
+   748        if (priv->sample.contact != CONTACT_MOVE)
+   749          {
+   750            /* First contact */
+   751
+   752            priv->sample.contact = CONTACT_DOWN;
+   753          }
+   754      }
+   755
+   756    /* Indicate the availability of new sample data for this ID */
+   757
+   758    priv->sample.id = priv->id;
+   759    priv->penchange = true;
+   760
+   761    /* Notify any waiters that new ADS7843E data is available */
+   762
+   763    ads7843e_notify(priv);
+   764
+   765    /* Exit, re-enabling ADS7843E interrupts */
+  1000
+  1001    /* Report the appropriate flags */
+  1002
+  1003    if (sample.contact == CONTACT_UP)
+  1004      {
+  1005        /* Pen is now up.  Is the positional data valid?  This is important to
+  1006         * know because the release will be sent to the window based on its
+  1007         * last positional data.
+  1008         */
+  1009
+  1010        if (sample.valid)
+  1011          {
+  1012            report->point[0].flags  = TOUCH_UP | TOUCH_ID_VALID |
+  1013                                      TOUCH_POS_VALID;
+  1014          }
+  1015        else
+  1016          {
+  1017            report->point[0].flags  = TOUCH_UP | TOUCH_ID_VALID;
+  1018          }
+  1019      }
+  1020    else if (sample.contact == CONTACT_DOWN)
+  1021      {
+  1022        /* First contact */
+  1023
+  1024        report->point[0].flags  = TOUCH_DOWN | TOUCH_ID_VALID |
+  1025                                  TOUCH_POS_VALID;
+  1026        if (sample.pressure_valid)
+  1027          {
+  1028            report->point[0].flags |= TOUCH_PRESSURE_VALID;
+  1029          }
+  1030      }
+  1031    else /* if (sample->contact == CONTACT_MOVE) */
+  1032      {
+  1033        /* Movement of the same contact */
+  1034
+  1035        report->point[0].flags  = TOUCH_MOVE | TOUCH_ID_VALID |
+  1036                                  TOUCH_POS_VALID;
+  1037        if (sample.pressure_valid)
+  1038          {
+  1039            report->point[0].flags |= TOUCH_PRESSURE_VALID;
+  1040          }
+  1041      }
+  1042
+  1043    iinfo("  id:      %d\n", report->point[0].id);
+  1044    iinfo("  flags:   %02x\n", report->point[0].flags);
+  1045    iinfo("  x:       %d\n", report->point[0].x);
+  1046    iinfo("  y:       %d\n", report->point[0].y);
+  1047
+  1048    ret = SIZEOF_TOUCH_SAMPLE_S(1);
+  1049
+  1050  errout:
+  1051    nxmutex_unlock(&priv->devlock);
+  1052    iinfo("Returning: %d\n", ret);
+  1053    return ret;
+  1054  }
+  1055
+  1056  /****************************************************************************
+  1057   * Name: ads7843e_ioctl
+  1058   ****************************************************************************/
+  1059
+  1060  static int ads7843e_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
+  1061  {
+  1062    FAR struct inode          *inode;
+  1063    FAR struct ads7843e_dev_s *priv;
+  1064    int                       ret;
+  1065
+  1066    iinfo("cmd: %d arg: %ld\n", cmd, arg);
+  1067    inode = filep->f_inode;
+  1068
+  1069    DEBUGASSERT(inode->i_private);
+  1070    priv  = inode->i_private;
+  1071
+  1072    /* Get exclusive access to the driver data structure */
+  1073
+  1074    ret = nxmutex_lock(&priv->devlock);
+  1075    if (ret < 0)
+  1076      {
+  1077        return ret;
+  1078      }
+  1079
+  1080    /* Process the IOCTL by command */
+  1081
+  1082    switch (cmd)
+  1083      {
+  1084        case TSIOC_SETFREQUENCY:  /* arg: Pointer to uint32_t frequency value */
+  1085          {
+  1086            FAR uint32_t *ptr = (FAR uint32_t *)((uintptr_t)arg);
+  1087
+  1088            DEBUGASSERT(priv->config != NULL && ptr != NULL);
+  1089            priv->config->frequency = SPI_SETFREQUENCY(priv->spi, *ptr);
+  1090          }
+  1091          break;
+  1092
+  1093        case TSIOC_GETFREQUENCY:  /* arg: Pointer to uint32_t frequency value */
+  1094          {
+  1095            FAR uint32_t *ptr = (FAR uint32_t *)((uintptr_t)arg);
+  1096
+  1097            DEBUGASSERT(priv->config != NULL && ptr != NULL);
+  1098            *ptr = priv->config->frequency;
+  1099          }
+  1100          break;
+  1101
+  1102        default:
+  1103          ret = -ENOTTY;
+  1104          break;
+  1105      }
+  1106
+  1107    nxmutex_unlock(&priv->devlock);
+  1108    return ret;
+  1109  }
+  1110
+  1111  /****************************************************************************
+  1112   * Name: ads7843e_poll
+  1113   ****************************************************************************/
+  1114
+  1115  static int ads7843e_poll(FAR struct file *filep, FAR struct pollfd_s *fds,
+  1116                           bool setup)
+  1117  {
+  1118    FAR struct inode *inode;
+  1119    FAR struct ads7843e_dev_s *priv;
+  1120    int ret;
+  1121    int i;
+  1122
+  1123    iinfo("setup: %d\n", (int)setup);
+  1124    DEBUGASSERT(fds);
+  1125    inode = filep->f_inode;
+  1126
+  1127    DEBUGASSERT(inode->i_private);
+  1128    priv = inode->i_private;
+  1129
+  1130    /* Are we setting up the poll?  Or tearing it down? */
+  1131
+  1132    ret = nxmutex_lock(&priv->devlock);
+  1133    if (ret < 0)
+  1134      {
+  1135        return ret;
+=== csdcard.cxx ===
+   250    if (strcmp(m_currentDir, "/") == 0) return;
+   251    char *slash = strrchr(m_currentDir, '/');
+   252    if (!slash || slash == m_currentDir)
+   253      {
+   254        snprintf(m_currentDir, sizeof(m_currentDir), "/");
+   255      }
+   256    else
+   257      {
+   258        *slash = '\0';
+   259      }
+   260    refreshDirectory();
+   261  }
+   262
+   263  void CSDCard::launchSelected(void)
+   264  {
+   265    if (m_entryCount <= 0 || m_selectedIdx >= m_entryCount) return;
+   266
+   267    const SDEntry &e = m_entries[m_selectedIdx];
+   268    char full[172];
+   269    if (strcmp(m_currentDir, "/") == 0)
+   270      {
+   271        snprintf(full, sizeof(full), "/%s", e.name);
+   272      }
+   273    else
+   274      {
+   275        snprintf(full, sizeof(full), "%s/%s", m_currentDir, e.name);
+   276      }
+   277
+   278    if (e.isDir)
+   279      {
+   280        snprintf(m_currentDir, sizeof(m_currentDir), "%.127s", full);
+   281        refreshDirectory();
+   282        return;
+   283      }
+   284
+   285    if (hasSuffix(e.name, ".elf"))
+   286      {
+   287        pid_t pid = -1;
+   288        FAR char *const argv[] = { full, NULL };
+   289        int status = 0;
+   290
+   291        nxwm_pause_touch(true);
+   292        if (posix_spawn(&pid, full, NULL, NULL, argv, NULL) == 0 && pid > 0)
+   293          {
+   294            waitpid(pid, &status, 0);
+   295          }
+   296        else
+   297          {
+   298            m_lines[0]->setText("Failed to launch ELF");
+   299          }
+   300
+   301        nxwm_pause_touch(false);
+   302        m_taskbar->redraw();
+   303        return;
+   304      }
+   305
+   306  #ifdef CONFIG_NXWM_NXTERM
+   307    char cmd[96];
+   308    if (hasSuffix(e.name, ".lua"))
+   309      {
+   310        snprintf(cmd, sizeof(cmd), "lua %.88s", full);
+   311      }
+   312    else if (hasSuffix(e.name, ".sh"))
+   313      {
+   314        snprintf(cmd, sizeof(cmd), "sh %.88s", full);
+   315      }
+   316    else if (hasSuffix(e.name, ".txt") || hasSuffix(e.name, ".log") ||
+   317             hasSuffix(e.name, ".cfg"))
+   318      {
+   319        snprintf(cmd, sizeof(cmd), "cat %.88s", full);
+   320      }
+   321    else
+   322      {
+   323        snprintf(cmd, sizeof(cmd), "%.95s", full);
+   324      }
+   325
+   326    CNxTerm::launchCommand(m_taskbar, cmd, e.name);
+   327  #else
+   328    m_lines[0]->setText("NxTerm disabled in config");
+   329  #endif
+   330  }
+   331
+   332  void CSDCard::minimize(void)
+   333  {
+   334    m_taskbar->minimizeApplication(static_cast<IApplication *>(this));
+   335  }
+=== ctouchscreen ===
+280:  This->m_touchFd = open(CONFIG_NXWM_TOUCHSCREEN_DEVPATH, O_RDONLY);
+   100
+   101    // Wake up the listener thread so that it will use our buffer
+   102    // to receive data
+   103    // REVISIT:  Need wait here for the listener thread to terminate
+   104
+   105    pthread_kill(m_thread, CONFIG_NXWM_TOUCHSCREEN_SIGNO);
+   106
+   107    // Close the touchscreen device (or should these be done when the thread exits?)
+   108
+   109    if (m_touchFd >= 0)
+   110      {
+   111        close(m_touchFd);
+   112      }
+   113
+   114     // Destroy the semaphores that we created.
+   115
+   116     sem_destroy(&m_waitSem);
+   117  }
+   118
+   119  /**
+   120   * Start the touchscreen listener thread.
+   121   *
+   122   * @return True if the touchscreen listener thread was correctly started.
+   123   */
+   124
+   125  bool CTouchscreen::start(void)
+   126  {
+   127    pthread_attr_t attr;
+   128
+   129    _info("Starting listener\n");
+   130
+   131    // Start a separate thread to listen for touchscreen events
+   132
+   133    pthread_attr_init(&attr);
+   134
+   135    struct sched_param param;
+   136    param.sched_priority = CONFIG_NXWM_TOUCHSCREEN_LISTENERPRIO;
+   137    pthread_attr_setschedparam(&attr, &param);
+   138
+   139    pthread_attr_setstacksize(&attr, CONFIG_NXWM_TOUCHSCREEN_LISTENERSTACK);
+   140
+   141    m_state  = LISTENER_STARTED; // The listener thread has been started, but is not yet running
+   142
+   143    int ret = pthread_create(&m_thread, &attr, listener, (FAR void *)this);
+   144    if (ret != 0)
+   145      {
+   146        ginfo("CTouchscreen::start: pthread_create failed: %d\n", ret);
+   147        return false;
+   148      }
+   149
+   150    // Detach from the thread
+   151
+   152    pthread_detach(m_thread);
+   153
+   154    // Don't return until we are sure that the listener thread is running
+   155    // (or until it reports an error).
+   156
+   157    while (m_state == LISTENER_STARTED)
+   158      {
+   159        // Wait for the listener thread to wake us up when we really
+   160        // are connected.
+   161
+   162        sem_wait(&m_waitSem);
+   163      }
+   164
+   165    // Then return true only if the listener thread reported successful
+   166    // initialization.
+   167
+   168    _info("Listener m_state=%d\n", (int)m_state);
+   169    return m_state == LISTENER_RUNNING;
+   170  }
+   171
+   172  /**
+   173   * Provide touchscreen calibration data.  If calibration data is received (and
+   174   * the touchscreen is enabled), then received touchscreen data will be scaled
+   175   * using the calibration data and forward to the NX layer which dispatches the
+   176   * touchscreen events in window-relative positions to the correct NX window.
+   177   *
+   178   * @param data.  A reference to the touchscreen data.
+   179   */
+   180
+   181  void CTouchscreen::setCalibrationData(const struct SCalibrationData &caldata)
+   182  {
+   183    // Save a copy of the calibration data
+   184
+   185    m_calibData = caldata;
+   186
+   187
+   188    // Note that we have calibration data.  Data will now be scaled and forwarded
+   189    // to NX (unless we are still in capture mode)
+   190
+   191     m_calibrated = true;
+   192
+   193    // Wake up the listener thread so that it will use our buffer
+   194    // to receive data
+   195
+   196    wakeListener();
+   197  }
+   198
+   199  void CTouchscreen::setEnabled(bool enable)
+   200  {
+   201    m_enabled = enable;
+   202    wakeListener();
+   203  }
+   204
+   205  void CTouchscreen::wakeListener(void)
+   206  {
+   207    if (m_state == LISTENER_RUNNING)
+   208      {
+   209        int ret = pthread_kill(m_thread, CONFIG_NXWM_TOUCHSCREEN_SIGNO);
+   210        if (ret != 0)
+   211          {
+   212            gerr("ERROR: Failed to wake touchscreen listener: %d\n", ret);
+   213          }
+   214      }
+   215  }
+   216
+   217  /**
+   218   * Capture raw driver data.  This method will capture mode one raw touchscreen
+   219   * input.  The normal use of this method is for touchscreen calibration.
+   220   *

@@ -1,0 +1,840 @@
+(bg9211014🎃kali)-[~]
+└─$ sed -n '161,400p' /home/bg9211014/lpc1788_workspace/apps/graphics/nxwm/src/cnxterm.cxx
+sed -n '161,320p' /home/bg9211014/lpc1788_workspace/apps/include/graphics/nxwm/ctaskbar.hxx
+cat /home/bg9211014/lpc1788_workspace/apps/graphics/nxwm/src/ckeyboard.cxx
+grep -n 'CONFIG_NXWM_TASKBAR_WIDTH\|CONFIG_NXFONT' /home/bg9211014/lpc1788_workspace/nuttx/.config
+ * Get the icon associated with the application
+ *
+ * @return An instance if IBitmap that may be used to rend the
+ *   application's icon.  This is an new IBitmap instance that must
+ *   be deleted by the caller when it is no long needed.
+ */
+
+NXWidgets::IBitmap *CNxTerm::getIcon(void)
+{
+  NXWidgets::CRlePaletteBitmap *bitmap =
+    new NXWidgets::CRlePaletteBitmap(&CONFIG_NXWM_NXTERM_ICON);
+
+  return bitmap;
+}
+
+/**
+ * Get the name string associated with the application
+ *
+ * @return A copy if CNxString that contains the name of the application.
+ */
+
+NXWidgets::CNxString CNxTerm::getName(void)
+{
+  return NXWidgets::CNxString("NuttShell");
+}
+
+/**
+ * Start the application (perhaps in the minimized state).
+ *
+ * @return True if the application was successfully started.
+ */
+
+bool CNxTerm::run(void)
+{
+  // Some sanity checking
+
+  if (m_pid >= 0 || m_nxterm != 0)
+    {
+      gerr("ERROR: All ready running or connected\n");
+      return false;
+    }
+
+  // Get exclusive access to the global data structure
+
+  if (sem_wait(&g_nxtermvars.exclSem) != 0)
+    {
+      // This might fail if a signal is received while we are waiting.
+
+      gerr("ERROR: Failed to get semaphore\n");
+      return false;
+    }
+
+  // Recover the NXTK window instance contained in the application window
+
+  NXWidgets::INxWindow *window = m_window->getWindow();
+
+  // Get the widget control associated with the NXTK window
+
+  NXWidgets::CWidgetControl *control =  window->getWidgetControl();
+
+  // Get the window handle from the widget control
+
+  g_nxtermvars.hwnd = control->getWindowHandle();
+
+  // Describe the NxTerm
+
+  g_nxtermvars.wndo.wcolor[0] = CONFIG_NXWM_NXTERM_WCOLOR;
+  g_nxtermvars.wndo.fcolor[0] = CONFIG_NXWM_NXTERM_FONTCOLOR;
+  g_nxtermvars.wndo.fontid    = CONFIG_NXWM_NXTERM_FONTID;
+
+  // Remember the device minor number (before it is incremented)
+
+  m_minor                     = g_nxtermvars.minor;
+
+  // Get the size of the window
+
+  window->getSize(&g_nxtermvars.wndo.wsize);
+
+  // Start the NxTerm task
+
+  g_nxtermvars.console = (FAR void *)this;
+  g_nxtermvars.result  = false;
+  g_nxtermvars.nxterm   = 0;
+
+  sched_lock();
+  m_pid = task_create("NxTerm", CONFIG_NXWM_NXTERM_PRIO,
+                      CONFIG_NXWM_NXTERM_STACKSIZE, nxterm,
+                      (FAR char * const *)0);
+
+  // Did we successfully start the NxTerm task?
+
+  bool result = true;
+  if (m_pid < 0)
+    {
+      gerr("ERROR: Failed to create the NxTerm task\n");
+      result = false;
+    }
+  else
+    {
+      // Wait for up to two seconds for the task to initialize
+
+      struct timespec abstime;
+      clock_gettime(CLOCK_REALTIME, &abstime);
+      abstime.tv_sec += 2;
+
+      int ret = sem_timedwait(&g_nxtermvars.waitSem, &abstime);
+      sched_unlock();
+
+      if (ret == OK && g_nxtermvars.result)
+        {
+          // Re-direct NX keyboard input to the new NxTerm driver
+
+          DEBUGASSERT(g_nxtermvars.nxterm != 0);
+#ifdef CONFIG_NXTERM_NXKBDIN
+          window->redirectNxTerm(g_nxtermvars.nxterm);
+#endif
+          // Save the handle to use in the stop method
+
+          m_nxterm = g_nxtermvars.nxterm;
+        }
+      else
+        {
+          // sem_timedwait failed OR the NxTerm task reported a
+          // failure.  Stop the application
+
+          gerr("ERROR: Failed start the NxTerm task\n");
+          stop();
+          result = false;
+        }
+    }
+
+  sem_post(&g_nxtermvars.exclSem);
+  return result;
+}
+
+/**
+ * Stop the application.
+ */
+
+void CNxTerm::stop(void)
+{
+  // Delete the NxTerm task if it is still running (this could strand
+  // resources). If we get here due to CTaskbar::stopApplication() processing
+  // initialed by CNxTerm::exitHandler, then do *not* delete the task (it
+  // is already being deleted).
+
+  if (m_pid >= 0)
+    {
+      // Calling task_delete() will also invoke the on_exit() handler.  We se
+      // m_pid = -1 before calling task_delete() to let the on_exit() handler,
+      // CNxTerm::exitHandler(), know that it should not do anything
+
+      pid_t pid = m_pid;
+      m_pid = -1;
+
+      // Then delete the NSH task, possibly stranding resources
+
+      task_delete(pid);
+    }
+
+  // Destroy the NX console device
+
+  if (m_nxterm)
+    {
+      // Re-store NX keyboard input routing
+
+#ifdef CONFIG_NXTERM_NXKBDIN
+      NXWidgets::INxWindow *window = m_window->getWindow();
+      window->redirectNxTerm((NXTERM)0);
+#endif
+
+      // Unlink the NxTerm driver
+      // Construct the driver name using this minor number
+
+      char devname[32];
+      snprintf(devname, sizeof(devname), "/dev/nxterm%d", m_minor);
+
+      unlink(devname);
+      m_nxterm = 0;
+    }
+}
+
+/**
+ * Destroy the application and free all of its resources.  This method
+ * will initiate blocking of messages from the NX server.  The server
+ * will flush the window message queue and reply with the blocked
+ * message.  When the block message is received by CWindowMessenger,
+ * it will send the destroy message to the start window task which
+ * will, finally, safely delete the application.
+ */
+
+void CNxTerm::destroy(void)
+{
+  // Block any further window messages
+
+  m_window->block(this);
+
+  // Make sure that the application is stopped
+
+  stop();
+}
+
+/**
+ * The application window is hidden (either it is minimized or it is
+ * maximized, but not at the top of the hierarchy
+ */
+
+void CNxTerm::hide(void)
+{
+  // Disable drawing and events
+}
+
+/**
+ * Redraw the entire window.  The application has been maximized or
+ * otherwise moved to the top of the hierarchy.  This method is call from
+ * CTaskbar when the application window must be displayed
+ */
+
+void CNxTerm::redraw(void)
+{
+  // Recover the NXTK window instance contained in the application window
+
+  NXWidgets::INxWindow *window = m_window->getWindow();
+
+  // Get the size of the window
+
+  struct nxgl_size_s windowSize;
+  window->getSize(&windowSize);
+
+  // Redraw the entire NxTerm window
+
+  struct boardioc_nxterm_ioctl_s iocargs;
+  struct nxtermioc_redraw_s redraw;
+
+  redraw.handle     = m_nxterm;
+  redraw.rect.pt1.x = 0;
+  redraw.rect.pt1.y = 0;
+  redraw.rect.pt2.x = windowSize.w - 1;
+  redraw.rect.pt2.y = windowSize.h - 1;
+  redraw.more       = false;
+     * (Re-)draw the task bar window.
+     *
+     * @return true on success
+     */
+
+    virtual bool redrawTaskbarWindow(void);
+
+    /**
+     * Redraw the window at the top of the hierarchy.
+     *
+     * @return true on success
+     */
+
+    virtual bool redrawTopApplication(void);
+
+    /**
+     * Raise the top window to the top of the NXheirarchy.
+     *
+     * @return true on success
+     */
+
+    void raiseTopApplication(void);
+
+    /**
+     * (Re-)draw the background window.
+     *
+     * @return true on success
+     */
+
+    virtual bool redrawBackgroundWindow(void);
+
+    /**
+     * Redraw the last application in the list of application maintained by
+     * the task bar.
+     *
+     * @param app. The new top application to draw
+     * @return true on success
+     */
+
+    bool redrawApplicationWindow(IApplication *app);
+
+    /**
+     * The application window is hidden (either it is minimized or it is
+     * maximized, but not at the top of the hierarchy)
+     *
+     * @param app. The application to hide
+     */
+
+    void hideApplicationWindow(IApplication *app);
+
+    /**
+     * Handle a widget action event.  For CImage, this is a mouse button pre-release event.
+     *
+     * @param e The event data.
+     */
+
+    void handleActionEvent(const NXWidgets::CWidgetEventArgs &e);
+
+  public:
+    /**
+     * CTaskbar Constructor
+     *
+     * @param hWnd - NX server handle
+     */
+
+    CTaskbar(void);
+
+    /**
+     * CTaskbar Destructor
+     */
+
+    ~CTaskbar(void);
+
+    /**
+     * Connect to the server
+     */
+
+    bool connect(void);
+
+    /**
+     * Disconnect from the server
+     */
+
+    void disconnect(void);
+
+    /**
+     * Initialize task bar.  Task bar initialization is separate from
+     * object instantiation so that failures can be reported.  The window
+     * manager start-up sequence is:
+     *
+     * 1. Create the CTaskbar instance,
+     * 2. Call the CTaskbar::connect() method to connect to the NX server (CTaskbar
+     *    inherits the connect method from CNxServer),
+     * 3. Call the CTaskbar::initWindowManager() method to initialize the task bar.
+     * 4. Call CTaskBar::startApplication repeatedly to add applications to the task bar
+     * 5. Call CTaskBar::startWindowManager() to start the display with applications in place
+     *
+     * CTaskbar::initWindowManager() prepares the task bar to receive applications.
+     * CTaskBar::startWindowManager() brings the window manager up with those applications
+     * in place.
+     *
+     * @return True if the window was successfully initialized.
+     */
+
+    bool initWindowManager(void);
+
+    /**
+     * Start the window manager and present the initial displays.  The window
+     * manager start-up sequence is:
+     *
+     * 1. Create the CTaskbar instance,
+     * 2. Call the CTaskbar::connect() method to connect to the NX server (CTaskbar
+     *    inherits the connect method from CNxServer),
+     * 3. Call the CTaskbar::initWindowManager() method to initialize the task bar.
+     * 4. Call CTaskBar::startApplication repeatedly to add applications to the task bar
+     * 5. Call CTaskBar::startWindowManager to start the display with applications in place
+     *
+     * CTaskbar::initWindowManager() prepares the task bar to receive applications.
+     * CTaskBar::startWindowManager() brings the window manager up with those applications
+     * in place.
+     *
+     * CTaskBar::startWindowManager() will present the task bar and the background image.
+     * The The initial taskbar will contain only the start window icon.
+     *
+     * @return true on success
+     */
+
+    bool startWindowManager(void);
+
+    /**
+     * Create an normal application window.  Creating a normal application in the
+     * start window requires three steps:
+     *
+     * 1. Call CTaskBar::openApplicationWindow to create a window for the application,
+     * 2. Instantiate the application, providing the window to the application's
+     *    constructor,
+     * 3. Then call CStartWindow::addApplication to add the application to the
+     *    start window.
+     *
+     * When the application is selected from the start window:
+     *
+     * 4. Call CTaskBar::startApplication start the application and bring its window to
+     *    the top.
+     *
+     * @param flags. CApplicationWindow flugs for window customization.
+     */
+
+    CApplicationWindow *openApplicationWindow(uint8_t flags = 0);
+
+    /**
+     * Create a full screen application window.  Creating a new full screen application
+     * requires three steps:
+     *
+     * 1. Call CTaskBar::FullScreenWindow to create a window for the application,
+     * 2. Instantiate the application, providing the window to the application's
+     *    constructor,
+     * 3. Then call CStartWindow::addApplication to add the application to the
+     *    start window.
+     *
+     * When the application is selected from the start window:
+/********************************************************************************************
+ * apps/graphics/nxwm/src/ckeyboard.cxx
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.  The
+ * ASF licenses this file to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance with the
+ * License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ * WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.  See the
+ * License for the specific language governing permissions and limitations
+ * under the License.
+ *
+ ********************************************************************************************/
+
+/********************************************************************************************
+ * Included Files
+ ********************************************************************************************/
+
+#include <nuttx/config.h>
+
+#include <cerrno>
+
+#include <fcntl.h>
+#include <sched.h>
+#include <pthread.h>
+#include <assert.h>
+#include <nuttx/debug.h>
+#include <unistd.h>
+
+#include "graphics/nxwm/nxwmconfig.hxx"
+#include "graphics/nxwm/ckeyboard.hxx"
+
+/********************************************************************************************
+ * Pre-Processor Definitions
+ ********************************************************************************************/
+
+/********************************************************************************************
+ * CKeyboard Method Implementations
+ ********************************************************************************************/
+
+using namespace NxWM;
+
+/**
+ * CKeyboard Constructor
+ *
+ * @param server. An instance of the NX server.  This will be needed for
+ *   injecting keyboard data.
+ */
+
+CKeyboard::CKeyboard(NXWidgets::CNxServer *server)
+{
+  m_server      = server;              // Save the NX server
+  m_kbdFd     = -1;                    // Device driver is not opened
+  m_state       = LISTENER_NOTRUNNING; // The listener thread is not running yet
+
+  // Initialize the semaphore used to synchronize with the listener thread
+
+  sem_init(&m_waitSem, 0, 0);
+}
+
+/**
+ * CKeyboard Destructor
+ */
+
+CKeyboard::~CKeyboard(void)
+{
+  // Stop the listener thread
+
+  m_state = LISTENER_STOPREQUESTED;
+
+  // Wake up the listener thread so that it will use our buffer
+  // to receive data
+  // REVISIT:  Need wait here for the listener thread to terminate
+
+  pthread_kill(m_thread, CONFIG_NXWM_KEYBOARD_SIGNO);
+
+  // Close the keyboard device (or should these be done when the thread exits?)
+
+  if (m_kbdFd >= 0)
+    {
+      close(m_kbdFd);
+    }
+}
+
+/**
+ * Start the keyboard listener thread.
+ *
+ * @return True if the keyboard listener thread was correctly started.
+ */
+
+bool CKeyboard::start(void)
+{
+  pthread_attr_t attr;
+
+  ginfo("Starting listener\n");
+
+  // Start a separate thread to listen for keyboard events
+
+  pthread_attr_init(&attr);
+
+  struct sched_param param;
+  param.sched_priority = CONFIG_NXWM_KEYBOARD_LISTENERPRIO;
+  pthread_attr_setschedparam(&attr, &param);
+
+  pthread_attr_setstacksize(&attr, CONFIG_NXWM_KEYBOARD_LISTENERSTACK);
+
+  m_state  = LISTENER_STARTED; // The listener thread has been started, but is not yet running
+
+  int ret = pthread_create(&m_thread, &attr, listener, (FAR void *)this);
+  if (ret != 0)
+    {
+      gerr("ERROR: CKeyboard::start: pthread_create failed: %d\n", ret);
+      return false;
+    }
+
+  // Detach from the thread
+
+  pthread_detach(m_thread);
+
+  // Don't return until we are sure that the listener thread is running
+  // (or until it reports an error).
+
+  while (m_state == LISTENER_STARTED)
+    {
+      // Wait for the listener thread to wake us up when we really
+      // are connected.
+
+      sem_wait(&m_waitSem);
+    }
+
+  // Then return true only if the listener thread reported successful
+  // initialization.
+
+  ginfo("Listener m_state=%d\n", (int)m_state);
+  return m_state == LISTENER_RUNNING;
+}
+
+/**
+ * Open the keyboard device.  Not very interesting for the case of
+ * standard device but much more interesting for a USB keyboard device
+ * that may disappear when the keyboard is disconnect but later reappear
+ * when the keyboard is reconnected.  In this case, this function will
+ * not return until the keyboard device was successfully opened (or
+ * until an irrecoverable error occurs.
+ *
+ * Opens the keyboard device specified by CONFIG_NXWM_KEYBOARD_DEVPATH.
+ *
+ * @return On success, then method returns a valid file descriptor that
+ * can be used to redirect stdin.  A negated errno value is returned
+ * if an irrecoverable error occurs.
+ */
+
+int CKeyboard::open(void)
+{
+  int fd;
+
+  // Loop until we have successfully opened the USB keyboard (or until some
+  // irrecoverable error occurs).
+
+  do
+    {
+      // Try to open the keyboard device
+
+      fd = ::open(CONFIG_NXWM_KEYBOARD_DEVPATH, O_RDONLY);
+      if (fd < 0)
+        {
+          int errcode = errno;
+          DEBUGASSERT(errcode > 0);
+
+          // EINTR should be ignored because it is not really an error at
+          // all.  We should retry immediately
+
+          if (errcode != EINTR)
+            {
+#ifdef CONFIG_NXWM_KEYBOARD_USBHOST
+              // ENOENT means that the USB device is not yet connected and,
+              // hence, has no entry under /dev.  If the USB driver still
+              // exists under /dev (because other threads still have the driver
+              // open), then we might also get ENODEV.
+
+              if (errcode == ENOENT || errcode == ENODEV)
+                {
+                  // REVISIT: Can we inject a constant string here to let the
+                  // user know that we are waiting for a USB keyboard to be
+                  // connected?
+
+                  // Sleep a bit and try again
+
+                  ginfo("WAITING for a USB device\n");
+                  sleep(2);
+                }
+
+              // Anything else would be really bad.
+
+              else
+#endif
+                {
+                  // Let the top-level logic decide what it wants to do
+                  // about all really bad things
+
+                  gerr("ERROR: Failed to open %s for reading: %d\n",
+                       CONFIG_NXWM_KEYBOARD_DEVPATH, errcode);
+                  return -errcode;
+                }
+            }
+        }
+    }
+  while (fd < 0);
+
+  return fd;
+}
+
+/**
+ * This is the heart of the keyboard listener thread.  It contains the
+ * actual logic that listeners for and dispatches keyboard events to the
+ * NX server.
+ *
+ * @return  If the session terminates gracefully (i.e., because >m_state
+ * is no longer equal to  LISTENER_RUNNING), then method returns OK.  A
+ * negated errno value is returned if an error occurs while reading from
+ * the keyboard device.  A read error, depending upon the type of the
+ * error, may simply indicate that a USB keyboard was removed and we
+ * should wait for the keyboard to be connected.
+ */
+
+int CKeyboard::session(void)
+{
+  ginfo("Session started\n");
+
+  // Loop, reading and dispatching keyboard data
+
+  while (m_state == LISTENER_RUNNING)
+    {
+      // Read one keyboard sample
+
+      ginfo("Listening for keyboard input\n");
+
+      uint8_t rxbuffer[CONFIG_NXWM_KEYBOARD_BUFSIZE];
+      ssize_t nbytes = read(m_kbdFd, rxbuffer,
+                            CONFIG_NXWM_KEYBOARD_BUFSIZE);
+
+      // Check for errors
+
+      if (nbytes < 0)
+        {
+          int errcode = errno;
+          DEBUGASSERT(errcode > 0);
+
+          // EINTR is not really an error, it simply means that something is
+          // trying to get our attention.  We need to check m_state to see
+          // if we were asked to terminate
+
+          if (errcode != EINTR)
+            {
+              // Let the top-level listener logic decide what to do about
+              // the read failure.
+
+              gerr("ERROR: read %s failed: %d\n",
+                   CONFIG_NXWM_KEYBOARD_DEVPATH, errcode);
+              return -errcode;
+            }
+
+          fwarn("WARNING: Awakened with EINTR\n");
+        }
+
+      // Give the keyboard input to NX
+
+      else if (nbytes > 0)
+        {
+          // Looks like good keyboard input... process it.
+          // First, get the server handle
+
+          NXHANDLE handle = m_server->getServer();
+
+          // Then inject the keyboard input into NX
+
+          int ret = nx_kbdin(handle, (uint8_t)nbytes, rxbuffer);
+          if (ret < 0)
+            {
+              gerr("ERROR: nx_kbdin failed: %d\n", ret);
+              //break;  ignore the error
+            }
+        }
+    }
+
+  return OK;
+}
+
+/**
+ * The keyboard listener thread.  This is the entry point of a thread
+ * that listeners for and dispatches keyboard events to the NX server.
+ * It simply opens the keyboard device (using CKeyboard::open()) and
+ * executes the session (via CKeyboard::session()).
+ *
+ * If an errors while reading from the keyboard device AND we are
+ * configured to use a USB keyboard, then this function will wait for
+ * the USB keyboard to be re-connected.
+ *
+ * @param arg.  The CKeyboard 'this' pointer cast to a void*.
+ * @return This function normally does not return but may return NULL on
+ *   error conditions.
+ */
+
+FAR void *CKeyboard::listener(FAR void *arg)
+{
+  CKeyboard *This = (CKeyboard *)arg;
+
+  ginfo("Listener started\n");
+
+#ifdef CONFIG_NXWM_KEYBOARD_USBHOST
+  // Indicate that we have successfully started.  We might be stuck waiting
+  // for a USB keyboard to be connected, but we are technically running
+
+  This->m_state = LISTENER_RUNNING;
+  sem_post(&This->m_waitSem);
+
+  // Loop until we are told to quit
+
+  while (This->m_state == LISTENER_RUNNING)
+#endif
+    {
+      // Open/Re-open the keyboard device
+
+      This->m_kbdFd = This->open();
+      if (This->m_kbdFd < 0)
+        {
+          gerr("ERROR: open failed: %d\n", This->m_kbdFd);
+          This->m_state = LISTENER_FAILED;
+          sem_post(&This->m_waitSem);
+          return (FAR void *)0;
+        }
+
+#ifndef CONFIG_NXWM_KEYBOARD_USBHOST
+      // Indicate that we have successfully initialized
+
+      This->m_state = LISTENER_RUNNING;
+      sem_post(&This->m_waitSem);
+#endif
+
+      // Now execute the session.  The session will run until either (1) we
+      // were asked to terminate gracefully (with m_state !=LISTENER_RUNNING),
+      // of if an error occurred while reading from the keyboard device.  If
+      // we are configured to use a USB keyboard, then this error, depending
+      // upon what the error is, may indicate that the USB keyboard has been
+      // removed.  In that case, we need to continue looping and, hopefully,
+      // the USB keyboard will be reconnected.
+
+      int ret = This->session();
+#ifdef CONFIG_NXWM_KEYBOARD_USBHOST
+      if (ret < 0)
+        {
+          ferr("ERROR: CKeyboard::session() returned %d\n", ret);
+        }
+#else
+      // No errors from session() are expected
+
+      DEBUGASSERT(ret == OK);
+      UNUSED(ret);
+#endif
+
+      // Close the keyboard device
+
+      close(This->m_kbdFd);
+      This->m_kbdFd = -1;
+    }
+
+  // We should get here only if we were asked to terminate via
+  // m_state = LISTENER_STOPREQUESTED (or perhaps if some irrecoverable
+  // error has occurred).
+
+  ginfo("Listener exiting\n");
+  This->m_state = LISTENER_TERMINATED;
+  return (FAR void *)0;
+}
+1877:CONFIG_NXFONTS=y
+1882:CONFIG_NXFONTS_CHARBITS=7
+1883:CONFIG_NXFONT_MONO5X8=y
+1884:# CONFIG_NXFONT_SANS17X22 is not set
+1885:# CONFIG_NXFONT_SANS20X26 is not set
+1886:CONFIG_NXFONT_SANS23X27=y
+1887:# CONFIG_NXFONT_SANS22X29 is not set
+1888:# CONFIG_NXFONT_SANS28X37 is not set
+1889:# CONFIG_NXFONT_SANS39X48 is not set
+1890:# CONFIG_NXFONT_SANS17X23B is not set
+1891:# CONFIG_NXFONT_SANS20X27B is not set
+1892:# CONFIG_NXFONT_SANS22X29B is not set
+1893:# CONFIG_NXFONT_SANS28X37B is not set
+1894:# CONFIG_NXFONT_SANS40X49B is not set
+1895:# CONFIG_NXFONT_SERIF22X29 is not set
+1896:# CONFIG_NXFONT_SERIF29X37 is not set
+1897:# CONFIG_NXFONT_SERIF38X48 is not set
+1898:# CONFIG_NXFONT_SERIF22X28B is not set
+1899:# CONFIG_NXFONT_SERIF27X38B is not set
+1900:# CONFIG_NXFONT_SERIF38X49B is not set
+1901:# CONFIG_NXFONT_PIXEL_UNICODE is not set
+1902:# CONFIG_NXFONT_PIXEL_LCD_MACHINE is not set
+1903:# CONFIG_NXFONT_X11_MISC_FIXED_4X6 is not set
+1904:# CONFIG_NXFONT_X11_MISC_FIXED_5X7 is not set
+1905:# CONFIG_NXFONT_X11_MISC_FIXED_5X8 is not set
+1906:# CONFIG_NXFONT_X11_MISC_FIXED_6X9 is not set
+1907:# CONFIG_NXFONT_X11_MISC_FIXED_6X10 is not set
+1908:# CONFIG_NXFONT_X11_MISC_FIXED_6X12 is not set
+1909:# CONFIG_NXFONT_X11_MISC_FIXED_6X13 is not set
+1910:# CONFIG_NXFONT_X11_MISC_FIXED_6X13B is not set
+1911:# CONFIG_NXFONT_X11_MISC_FIXED_6X13O is not set
+1912:# CONFIG_NXFONT_X11_MISC_FIXED_7X13 is not set
+1913:# CONFIG_NXFONT_X11_MISC_FIXED_7X13B is not set
+1914:# CONFIG_NXFONT_X11_MISC_FIXED_7X13O is not set
+1915:# CONFIG_NXFONT_X11_MISC_FIXED_7X14 is not set
+1916:# CONFIG_NXFONT_X11_MISC_FIXED_7X14B is not set
+1917:# CONFIG_NXFONT_X11_MISC_FIXED_8X13 is not set
+1918:# CONFIG_NXFONT_X11_MISC_FIXED_8X13B is not set
+1919:# CONFIG_NXFONT_X11_MISC_FIXED_8X13O is not set
+1920:# CONFIG_NXFONT_X11_MISC_FIXED_9X15 is not set
+1921:# CONFIG_NXFONT_X11_MISC_FIXED_9X15B is not set
+1922:# CONFIG_NXFONT_X11_MISC_FIXED_9X18 is not set
+1923:# CONFIG_NXFONT_X11_MISC_FIXED_9X18B is not set
+1924:# CONFIG_NXFONT_X11_MISC_FIXED_10X20 is not set
+1925:# CONFIG_NXFONT_TOM_THUMB_4X6 is not set
+1930:CONFIG_NXFONTS_DISABLE_1BPP=y
+1931:CONFIG_NXFONTS_DISABLE_2BPP=y
+1932:CONFIG_NXFONTS_DISABLE_4BPP=y
+1933:CONFIG_NXFONTS_DISABLE_8BPP=y
+1934:# CONFIG_NXFONTS_DISABLE_16BPP is not set
+1935:CONFIG_NXFONTS_DISABLE_24BPP=y
+1936:CONFIG_NXFONTS_DISABLE_32BPP=y
+1937:CONFIG_NXFONTS_PACKEDMSFIRST=y

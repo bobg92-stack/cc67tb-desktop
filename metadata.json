@@ -1,0 +1,8 @@
+{
+  "name": "desktop lpc/5lp app",
+  "description": "this is designed to connect to run debug and diagnose any proplems and auto correct with access to local model",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
