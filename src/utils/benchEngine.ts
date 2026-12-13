@@ -9,6 +9,7 @@ import {
   MemoryFact,
   StartupFeatureCheck,
 } from '../data/kaliEngineerData';
+import type { DebugSkill } from './hardwareIdeEngine';
 
 export interface FeatureSummary {
   total: number;
@@ -398,10 +399,38 @@ export function executeBenchCliCommand(
         '  memory                 Display pinned hardware/software memory facts',
         '  remember <note>        Save a new hardware/software note into persistent memory',
         '  manuals                List all attached bench manuals & reference files',
+        '  ide                    Show Custom Hardware IDE targets, safety rules & AI Feature Forge summary',
+        '  skills                 Show active Hardware Debug Skills library & live retriever usage',
         '  unite                  Show one-shot commands uniting Kali, LPC1788, PSoC 5LP, and 67TB GUIs',
         '  install                Show one-click Kali Linux desktop installer & lpc5lp-bench CLI commands',
         '  lookup <term>          Search authoritative NSH, ringtool.elf, psoc_cli.py & GDB commands',
         '  clear                  Clear terminal output',
+      ],
+    };
+  }
+
+  if (cmd === 'ide' || cmd === 'forge') {
+    return {
+      status: 'ok',
+      lines: [
+        'Custom Hardware IDE & AI Feature Forge (Open "Hardware IDE" tab):',
+        '  Targets: LPC1788 SD ELF (91-sym), PSoC 5LP v2.2 (-nostdlib), RingNet C50 (nRF52832+SX1262),',
+        '           CaptionCall 67TB Bonanza (Python/GTK), ESP32-D RF Switch Hub, Workbench UI Plugin, Kali Bridge.',
+        '  Live Safety Linter: blocks 91-sym libc faults, 0x2008c110, P0[2]/P0[4] SAR caps, I2C 0x55/i2c-0, >+14 dBm PA.',
+        '  Auto-Detect: probes Bridge :8765, Ollama :11434, LPC 10.0.0.2, 42 ELFs, PSoC v2.2, 67TB 10.0.0.3, SDR :8090.',
+      ],
+    };
+  }
+
+  if (cmd === 'skills' || cmd === 'skill') {
+    return {
+      status: 'ok',
+      lines: [
+        'Hardware Debug Skills Library & Live Grounded Retriever (Hardware IDE -> Debug Skills):',
+        '  Built-in (10): OHCI USB/CDC-ACM, 91-Sym ELF/SDRAM, PSoC v2.2/SW2/UniProbe, PSoC Analog Bench,',
+        '                 RingNet SWD/SX1262, 67TB TFTP/J5 Recovery, 67TB Safe-Mute/I2C2, GDB :3333, SDR/ESP32-D, Kali GTX 1050.',
+        '  Retrieve More: Use Web Search Grounded Gemini (/api/ai/skills/retrieve) or Local Ollama to fetch new chip/protocol skills.',
+        '  Auto-Injection: All built-in & retrieved skills are automatically loaded into both AI Engineer and AI Feature Forge.',
       ],
     };
   }
@@ -611,7 +640,8 @@ export function buildEngineerSystemPrompt(
   features: StartupFeatureCheck[],
   memoryFacts: MemoryFact[],
   changelog: ChangelogEntry[],
-  compactForLocal4Gb = false
+  compactForLocal4Gb = false,
+  debugSkills: DebugSkill[] = []
 ): string {
   const summary = computeFeatureSummary(features);
   const confirmedList = features
@@ -633,6 +663,18 @@ export function buildEngineerSystemPrompt(
     .map((c) => `- ${c.date} [${c.subsystem}/${c.status}] ${c.title}`)
     .join('\n');
 
+  const activeSkillsBlock =
+    debugSkills.length > 0
+      ? `ACTIVE HARDWARE DEBUG SKILLS (${debugSkills.length}):\n` +
+        debugSkills
+          .slice(0, compactForLocal4Gb ? 6 : 16)
+          .map(
+            (s) =>
+              `- [${s.board} · ${s.sourceType}] ${s.title}: ${s.summary} | Key cmds: ${s.commands.slice(0, 2).join(' ; ')} | Safety: ${s.safetyGate || 'Check 3.3V/GND'}`
+          )
+          .join('\n')
+      : '';
+
   return [
     'You are the dedicated Senior Embedded Hardware & Kali Linux Systems Engineer for this multi-board bench.',
     `HOST LAPTOP: ${KALI_HOST_PROFILE.model}, Kali Linux, 8 GB RAM, NVIDIA GTX 1050 4 GB VRAM, workspace ${KALI_HOST_PROFILE.workspacePath}, bench IP 10.0.0.1/24.`,
@@ -648,9 +690,12 @@ export function buildEngineerSystemPrompt(
     confirmedList,
     pendingList ? `ASSUMED / NEEDS VERIFICATION:\n${pendingList}` : 'All features confirmed.',
     `PERSISTENT HARDWARE MEMORY:\n${pinnedMemories}`,
+    activeSkillsBlock,
     `RECENT CHANGE LOG:\n${recentChanges}`,
     'Evidence discipline: always distinguish Live-verified facts from Assumed, Historical, or Proposed items. Warn immediately if a command risks hardware damage, and provide exact copy-pasteable Kali/NSH/67TB/psoc-cli/ringtool.elf commands to verify and auto-correct issues.',
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 export function validateChangelogDraft(draft: {

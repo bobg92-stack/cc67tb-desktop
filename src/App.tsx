@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { StartupVerifyView } from './components/StartupVerifyView';
+import { HardwareIdeView } from './components/HardwareIdeView';
 import { AiEngineerView } from './components/AiEngineerView';
 import { ConnectCliView } from './components/ConnectCliView';
 import { HardwareSuiteView } from './components/HardwareSuiteView';
@@ -18,11 +19,18 @@ import {
   MemoryFact,
   StartupFeatureCheck,
 } from './data/kaliEngineerData';
+import {
+  DebugSkill,
+  INITIAL_DEBUG_SKILLS,
+  INITIAL_IDE_FILES,
+  IdeWorkspaceFile,
+} from './utils/hardwareIdeEngine';
 
-type ActiveView = 'verify' | 'ai' | 'connect' | 'hardware' | 'changelog';
+type ActiveView = 'verify' | 'ide' | 'ai' | 'connect' | 'hardware' | 'changelog';
 
 const NAV_ITEMS: Array<{ id: ActiveView; label: string }> = [
   { id: 'verify', label: 'Verify & Host' },
+  { id: 'ide', label: 'Hardware IDE' },
   { id: 'ai', label: 'AI Engineer' },
   { id: 'connect', label: 'Connect & CLI' },
   { id: 'hardware', label: 'Hardware' },
@@ -33,6 +41,8 @@ const STORAGE_KEYS = {
   features: 'kali_lpc5lp_features_v1',
   memory: 'kali_lpc5lp_memory_v1',
   changelog: 'kali_lpc5lp_changelog_v1',
+  ideFiles: 'kali_lpc5lp_ide_files_v1',
+  skills: 'kali_lpc5lp_debug_skills_v1',
 };
 
 const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8765';
@@ -66,6 +76,12 @@ export default function App() {
   const [changelog, setChangelog] = useState<ChangelogEntry[]>(() =>
     loadStoredArray<ChangelogEntry>(STORAGE_KEYS.changelog, INITIAL_CHANGELOG)
   );
+  const [ideFiles, setIdeFiles] = useState<IdeWorkspaceFile[]>(() =>
+    loadStoredArray<IdeWorkspaceFile>(STORAGE_KEYS.ideFiles, INITIAL_IDE_FILES)
+  );
+  const [debugSkills, setDebugSkills] = useState<DebugSkill[]>(() =>
+    loadStoredArray<DebugSkill>(STORAGE_KEYS.skills, INITIAL_DEBUG_SKILLS)
+  );
 
   // Cross-tab escalation & Kali Local Bridge state
   const [prefilledAiPrompt, setPrefilledAiPrompt] = useState<string | null>(null);
@@ -94,6 +110,22 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [changelog]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.ideFiles, JSON.stringify(ideFiles));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [ideFiles]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.skills, JSON.stringify(debugSkills));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [debugSkills]);
 
   const handleTestLocalBridge = useCallback(async () => {
     try {
@@ -192,6 +224,26 @@ export default function App() {
     setChangelog((prev) => prev.filter((c) => c.id !== id));
   }, []);
 
+  const handleSaveIdeFile = useCallback((updated: IdeWorkspaceFile) => {
+    setIdeFiles((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+  }, []);
+
+  const handleCreateIdeFile = useCallback((created: IdeWorkspaceFile) => {
+    setIdeFiles((prev) => [created, ...prev]);
+  }, []);
+
+  const handleDeleteIdeFile = useCallback((id: string) => {
+    setIdeFiles((prev) => prev.filter((f) => f.id !== id));
+  }, []);
+
+  const handleAddDebugSkill = useCallback((skill: DebugSkill) => {
+    setDebugSkills((prev) => [skill, ...prev.filter((s) => s.id !== skill.id)]);
+  }, []);
+
+  const handleDeleteDebugSkill = useCallback((id: string) => {
+    setDebugSkills((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
   const handleExportSnapshot = useCallback(() => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -199,6 +251,8 @@ export default function App() {
       features,
       memoryFacts,
       changelog,
+      ideFiles,
+      debugSkills,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -209,7 +263,7 @@ export default function App() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  }, [features, memoryFacts, changelog]);
+  }, [features, memoryFacts, changelog, ideFiles, debugSkills]);
 
   const handleImportSnapshot = useCallback((jsonText: string): { ok: boolean; message: string } => {
     try {
@@ -217,6 +271,8 @@ export default function App() {
         features?: StartupFeatureCheck[];
         memoryFacts?: MemoryFact[];
         changelog?: ChangelogEntry[];
+        ideFiles?: IdeWorkspaceFile[];
+        debugSkills?: DebugSkill[];
       };
       let updated = 0;
       if (Array.isArray(data.features) && data.features.length > 0) {
@@ -231,8 +287,19 @@ export default function App() {
         setChangelog(data.changelog);
         updated += 1;
       }
+      if (Array.isArray(data.ideFiles) && data.ideFiles.length > 0) {
+        setIdeFiles(data.ideFiles);
+        updated += 1;
+      }
+      if (Array.isArray(data.debugSkills) && data.debugSkills.length > 0) {
+        setDebugSkills(data.debugSkills);
+        updated += 1;
+      }
       if (updated === 0) {
-        return { ok: false, message: 'JSON file did not contain valid features, memoryFacts, or changelog arrays.' };
+        return {
+          ok: false,
+          message: 'JSON file did not contain valid features, memoryFacts, changelog, ideFiles, or debugSkills arrays.',
+        };
       }
       return { ok: true, message: `Imported hardware memory snapshot successfully (${updated} sections restored).` };
     } catch {
@@ -312,11 +379,33 @@ export default function App() {
           />
         )}
 
+        {activeView === 'ide' && (
+          <HardwareIdeView
+            files={ideFiles}
+            onSaveFile={handleSaveIdeFile}
+            onCreateFile={handleCreateIdeFile}
+            onDeleteFile={handleDeleteIdeFile}
+            skills={debugSkills}
+            onAddSkill={handleAddDebugSkill}
+            onDeleteSkill={handleDeleteDebugSkill}
+            features={features}
+            memoryFacts={memoryFacts}
+            onSetFeatureStatus={handleSetFeatureStatus}
+            onAddChangelog={handleAddChangelog}
+            onAddMemoryFact={handleAddMemoryFact}
+            onEscalateToAi={handleEscalateToAi}
+            localBridgeUrl={LOCAL_BRIDGE_URL}
+            localBridgeStatus={localBridgeStatus}
+            onTestLocalBridge={handleTestLocalBridge}
+          />
+        )}
+
         {activeView === 'ai' && (
           <AiEngineerView
             features={features}
             memoryFacts={memoryFacts}
             changelog={changelog}
+            debugSkills={debugSkills}
             onAddMemoryFact={handleAddMemoryFact}
             onTogglePinMemory={handleTogglePinMemory}
             onDeleteMemory={handleDeleteMemory}

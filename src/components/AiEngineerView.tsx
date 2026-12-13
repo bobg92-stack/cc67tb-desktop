@@ -24,6 +24,7 @@ import {
   computeFeatureSummary,
   diagnoseAndAutoCorrect,
 } from '../utils/benchEngine';
+import type { DebugSkill } from '../utils/hardwareIdeEngine';
 
 type ModelProviderMode = 'web-gemini' | 'local-ollama' | 'local-openai';
 
@@ -39,6 +40,7 @@ interface AiEngineerViewProps {
   features: StartupFeatureCheck[];
   memoryFacts: MemoryFact[];
   changelog: ChangelogEntry[];
+  debugSkills?: DebugSkill[];
   onAddMemoryFact: (fact: { scope: HardwareBoardScope; title: string; detail: string }) => void;
   onTogglePinMemory: (id: string) => void;
   onDeleteMemory: (id: string) => void;
@@ -66,6 +68,7 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
   features,
   memoryFacts,
   changelog,
+  debugSkills = [],
   onAddMemoryFact,
   onTogglePinMemory,
   onDeleteMemory,
@@ -116,8 +119,15 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
   const featureSummary = useMemo(() => computeFeatureSummary(features), [features]);
 
   const systemPrompt = useMemo(
-    () => buildEngineerSystemPrompt(features, memoryFacts, changelog, compact4kCtx && providerMode !== 'web-gemini'),
-    [features, memoryFacts, changelog, compact4kCtx, providerMode]
+    () =>
+      buildEngineerSystemPrompt(
+        features,
+        memoryFacts,
+        changelog,
+        compact4kCtx && providerMode !== 'web-gemini',
+        debugSkills
+      ),
+    [features, memoryFacts, changelog, compact4kCtx, providerMode, debugSkills]
   );
 
   useEffect(() => {
@@ -343,7 +353,7 @@ export const AiEngineerView: React.FC<AiEngineerViewProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-400">
             Full build memory injected automatically ({featureSummary.confirmed}/{featureSummary.total} confirmed ·{' '}
-            {memoryFacts.length} memory facts). Link Web Gemini or your local GTX 1050 4 GB model on Kali.
+            {memoryFacts.length} memory facts · {debugSkills.length} debug skills). Link Web Gemini or your local GTX 1050 4 GB model on Kali.
           </p>
         </div>
 

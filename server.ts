@@ -16,6 +16,12 @@ import {
 } from './src/utils/kaliInstaller';
 import { generateKaliBridgeScript, generateKaliStartScript } from './src/utils/benchEngine';
 import { generateUnifiedBenchScript } from './src/utils/unifiedBenchState';
+import {
+  extractCodeBlock,
+  parseRetrievedSkillResponse,
+  type DebugSkillSource,
+} from './src/utils/hardwareIdeEngine';
+import type { HardwareBoardScope } from './src/data/kaliEngineerData';
 
 const execFileAsync = promisify(execFile);
 
@@ -233,6 +239,161 @@ async function startServer() {
       res.status(status).json({
         error: `Web model request failed: ${message}`,
       });
+    }
+  });
+
+  app.post('/api/ai/skills/retrieve', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as { topic?: unknown; board?: unknown };
+      const topic = typeof body?.topic === 'string' ? body.topic.trim().slice(0, 300) : '';
+      if (topic.length < 3) {
+        res.status(400).json({ error: 'Enter a hardware debug topic or chip/protocol query (at least 3 characters).' });
+        return;
+      }
+      const validBoards = new Set<HardwareBoardScope>([
+        'Kali Host (HP 15)',
+        'LPC1788 NuttX',
+        'PSoC 5LP v2.2',
+        'RingNet C50',
+        'CaptionCall 67TB',
+        'RF / SDR & ESP32',
+      ]);
+      const board: HardwareBoardScope =
+        typeof body?.board === 'string' && validBoards.has(body.board as HardwareBoardScope)
+          ? (body.board as HardwareBoardScope)
+          : 'LPC1788 NuttX';
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            'Web Gemini model is not configured on this server. Add GEMINI_API_KEY or switch to Local Ollama in the Skill Retriever.',
+          code: 'GEMINI_KEY_MISSING',
+        });
+        return;
+      }
+
+      const prompt = [
+        `Research and synthesize a practical embedded hardware debugging skill for: "${topic}"`,
+        `Target Board Context: ${board} on an EA LPC1788 (NuttX 13.1.1) + CY8CKIT-050B PSoC 5LP v2.2 + RingNet C50 (nRF52832+SX1262) + CaptionCall 67TB (i.MX6DL Debian 13) + Kali Linux bench.`,
+        'Return ONLY a single JSON object (no surrounding markdown prose) with these exact keys:',
+        '{"title":"string","category":"USB / Bus|Firmware / ELF|RF / SDR|Recovery / Boot|Analog / Power|Host / AI","symptoms":["..."],"summary":"2-sentence technical overview","steps":["step 1","step 2","step 3","step 4"],"commands":["exact command 1","exact command 2"],"safetyGate":"critical hardware safety constraint"}',
+      ].join('\n');
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      });
+
+      const rawText = response.text?.trim() || '';
+      if (!rawText) {
+        res.status(502).json({ error: 'Skill retrieval returned an empty response. Please retry.' });
+        return;
+      }
+
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const seenUris = new Set<string>();
+      const sources: DebugSkillSource[] = [];
+      for (const chunk of chunks) {
+        const uri = chunk?.web?.uri;
+        const title = chunk?.web?.title;
+        if (uri && !seenUris.has(uri)) {
+          seenUris.add(uri);
+          sources.push({ title: title || uri, uri });
+        }
+      }
+
+      const skill = parseRetrievedSkillResponse(rawText, topic, board, 'web-retrieved', sources);
+      res.json({ ok: true, skill, sourcesCount: sources.length });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unexpected server error';
+      const status =
+        message.includes('403') || message.includes('PERMISSION_DENIED')
+          ? 403
+          : message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
+            ? 429
+            : 502;
+      res.status(status).json({ error: `Grounded skill retrieval failed: ${message}` });
+    }
+  });
+
+  app.post('/api/ai/forge', async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        featureRequest?: unknown;
+        systemPrompt?: unknown;
+        existingCode?: unknown;
+        model?: unknown;
+      };
+      const featureRequest =
+        typeof body?.featureRequest === 'string' ? body.featureRequest.trim().slice(0, 4000) : '';
+      if (featureRequest.length < 5) {
+        res.status(400).json({ error: 'Describe the hardware or workbench feature you want the AI Engineer to build.' });
+        return;
+      }
+
+      const requestedModel =
+        typeof body.model === 'string' && ALLOWED_WEB_MODELS.has(body.model)
+          ? body.model
+          : 'gemini-4-hydrogen';
+
+      const systemPrompt =
+        typeof body.systemPrompt === 'string'
+          ? body.systemPrompt.slice(0, 24000)
+          : 'You are an expert embedded systems and Kali Linux IDE engineer.';
+
+      const existingCode =
+        typeof body.existingCode === 'string' ? body.existingCode.slice(0, 14000) : '';
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            'Web Gemini model is not configured on this server. Select a key in Settings > Secrets, or switch AI Feature Forge to Local Ollama.',
+          code: 'GEMINI_KEY_MISSING',
+        });
+        return;
+      }
+
+      const userPrompt = existingCode
+        ? `FEATURE REQUEST:\n${featureRequest}\n\nEXISTING ACTIVE FILE FOR REFERENCE:\n\`\`\`\n${existingCode}\n\`\`\`\nGenerate the complete updated or new file now.`
+        : `FEATURE REQUEST:\n${featureRequest}\nGenerate the complete compile-ready file now.`;
+
+      const response = await ai.models.generateContent({
+        model: requestedModel,
+        contents: userPrompt,
+        config: {
+          systemInstruction: systemPrompt,
+        },
+      });
+
+      const rawReply = response.text?.trim() || '';
+      if (!rawReply) {
+        res.status(502).json({ error: 'AI Feature Forge returned an empty response. Please retry.' });
+        return;
+      }
+
+      const { code, notes } = extractCodeBlock(rawReply);
+      res.json({
+        ok: true,
+        rawReply,
+        code,
+        notes,
+        model: requestedModel,
+        provider: 'gemini-web',
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unexpected server error';
+      const status =
+        message.includes('403') || message.includes('PERMISSION_DENIED')
+          ? 403
+          : message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
+            ? 429
+            : 502;
+      res.status(status).json({ error: `AI Feature Forge failed: ${message}` });
     }
   });
 
